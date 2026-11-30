@@ -400,7 +400,7 @@ class _Printer:
         return f"include {_format_string(node.path)} as {node.alias}"
 
     def _visit_ExternalStmt(self, node: ExternalStmt) -> str:
-        return f"external {self.expr(node.path)}"
+        return "external " + ", ".join(self.expr(path) for path in node.paths)
 
     def _visit_OverrideStmt(self, node: OverrideStmt) -> str:
         path_str = self.expr(node.path)
@@ -798,8 +798,6 @@ def _collect_containers(ast) -> dict:
             walk(node.operand)
         elif isinstance(node, Binding):
             walk(node.value)
-        elif isinstance(node, ExternalStmt):
-            walk(node.path)
         elif isinstance(node, OverrideStmt):
             walk(node.path)
             walk(node.value)

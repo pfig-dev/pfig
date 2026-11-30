@@ -252,11 +252,12 @@ def index_from_ast(
             index.binding_defs[stmt.name] = BindingDef(name=stmt.name, uri=file_uri, range=rng)
 
         elif isinstance(stmt, ExternalStmt):
-            name = str(stmt.path)
-            length = _path_expr_length(stmt.path)
-            rng = _make_range(stmt.path.position, length, source)
-            index.external_defs[name] = BindingDef(name=name, uri=file_uri, range=rng)
-            index.externals.append(name)
+            for path in stmt.paths:
+                name = str(path)
+                length = _path_expr_length(path)
+                rng = _make_range(path.position, length, source)
+                index.external_defs[name] = BindingDef(name=name, uri=file_uri, range=rng)
+                index.externals.append(name)
 
         elif isinstance(stmt, ImportStmt):
             local_name = stmt.alias or stmt.module.split(".")[0]

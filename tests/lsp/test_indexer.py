@@ -85,6 +85,16 @@ class TestExternalParsing:
         idx = index_document(text, "file:///test.pfig")
         assert "config/db_url" in idx.externals
 
+    def test_comma_separated_externals_have_individual_ranges(self):
+        text = "external device, paths/data_dir, num_workers\n"
+        idx = index_document(text, "file:///test.pfig")
+        assert idx.externals == ["device", "paths/data_dir", "num_workers"]
+        for name in idx.externals:
+            start = text.index(name)
+            definition = idx.external_defs[name]
+            assert definition.range.start == Position(0, start)
+            assert definition.range.end == Position(0, start + len(name))
+
 
 class TestOverrideParsing:
     def test_override(self):

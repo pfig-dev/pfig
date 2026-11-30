@@ -147,6 +147,27 @@ class TestExternalStatements:
         external = ast.externals()[0]
         assert external.path.parts == ["config", "batch_size"]
 
+    def test_comma_separated_externals(self):
+        source = "external device, paths/data_dir, num_workers\nvalue = 1\n"
+        ast = parse_pfig_source(source, filename="test.pfig")
+
+        statement = ast.statements[0]
+        assert isinstance(statement, ExternalStmt)
+        expected = ["device", "paths/data_dir", "num_workers"]
+        assert [str(path) for path in statement.paths] == expected
+        assert [str(external.path) for external in ast.externals()] == expected
+        assert [external.position.column for external in ast.externals()] == [
+            1,
+            source.index("paths/data_dir") + 1,
+            source.index("num_workers") + 1,
+        ]
+        assert [binding.name for binding in ast.bindings()] == ["value"]
+
+    @pytest.mark.parametrize("source", ["external device,", "external device,, data_dir"])
+    def test_missing_external_after_comma(self, source):
+        with pytest.raises(ParseError, match="Expected IDENT"):
+            parse_pfig_source(source, filename="test.pfig")
+
 
 class TestOverrideStatements:
     """Test parsing of override statements."""

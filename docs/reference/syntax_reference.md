@@ -65,10 +65,11 @@ For cross-project reuse, copy/vendor `.pfig` files into the project and include 
 ## Externals
 
 `external name` declares a runtime input supplied through profiles, CLI `--set`,
-or Python `externals`. A declaration is required only when the selected execution
-needs it after overrides and runtime layers resolve. Fresh calls require their
-merged arguments, not arguments replaced by an overlay. Shared uses of the base
-provider retain their original requirements.
+or Python `externals`. Separate names with commas to declare several inputs on
+one line, as in `external device, data_dir, num_workers`. A declaration is required
+only when the selected execution needs it after overrides and runtime layers
+resolve. Fresh calls require their merged arguments, not arguments replaced by
+an overlay. Shared uses of the base provider retain their original requirements.
 
 Unused declarations remain intact and may still be supplied. `None` is a supplied
 value, not a missing input. Rootless `compile_pfig()` retains whole-file missing-input
@@ -251,7 +252,7 @@ import_stmt   := "import" dotted_name [ "as" IDENT ]
 from_stmt     := "from" dotted_name "import" import_item { "," import_item }
 import_item   := IDENT [ "as" IDENT ]
 include_stmt  := "include" STRING "as" IDENT
-external_stmt := "external" path
+external_stmt := "external" path { "," path }
 override_stmt := "override" path "=" expr
 binding       := IDENT "=" expr
 
