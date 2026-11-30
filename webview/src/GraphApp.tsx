@@ -78,6 +78,9 @@ import { GraphDiffActions, GraphDiffControls } from "./GraphDiffControls";
 import { changedArgumentPorts, locateRemovedBranch, omittedArgumentRows, removedBranch, withRemovalOverlay } from "./graphPlanDiff";
 import { CARD_ALIGNMENTS, cardAlignmentPositions, isSelectedBindingCard, keepSelectedCardsTogether, type CardAlignment } from "./graphCardSelection";
 import { GraphContextMenu, type GraphMenuAnchor, type GraphMenuItem } from "./GraphContextMenu";
+import {
+  applyGraphLayoutPositions, parseGraphLayoutFile, remapLayoutOutputPorts, type GraphLayoutFile,
+} from "./graphLayoutFile";
 
 const nodeTypes: NodeTypes = { binding: BindingNode, sourceGroup: OverviewGroupNode, legend: LegendExportNode };
 const OVERVIEW_THRESHOLD = 50;
@@ -329,6 +332,9 @@ function Toolbar({
   spacing,
   onSpacingChange,
   onExport,
+  onSaveLayout,
+  onLoadLayout,
+  layoutReady,
   comparison,
 }: {
   comparison?: React.ReactNode;
@@ -353,7 +359,11 @@ function Toolbar({
   spacing: GraphSpacing;
   onSpacingChange: (axis: keyof GraphSpacing, value: number) => void;
   onExport: (format: GraphExportFormat) => void;
+  onSaveLayout: () => void;
+  onLoadLayout: (file: File) => void;
+  layoutReady: boolean;
 }) {
+  const layoutInput = useRef<HTMLInputElement>(null);
   return (
     <div
       style={{
@@ -493,6 +503,13 @@ function Toolbar({
         <button type="button" onClick={() => onExport("svg")}>
           Export SVG
         </button>
+        <button type="button" disabled={!layoutReady} onClick={onSaveLayout}>Save layout</button>
+        <button type="button" disabled={!layoutReady} onClick={() => layoutInput.current?.click()}>Load layout</button>
+        <input ref={layoutInput} type="file" accept=".json" hidden onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          if (file) onLoadLayout(file);
+          event.currentTarget.value = "";
+        }} />
       </div>
     </div>
   );
@@ -522,7 +539,9 @@ export function GraphApp() {
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set());
   const [kwargsMode, setKwargsMode] = useState<KwargMode>("collapsed");
   const [layout, setLayout] = useState<GraphLayout>("horizontal");
-  const fitNodeWidths = defaultFitNodeWidths;
+  const [fitNodeWidths, setFitNodeWidths] = useState(defaultFitNodeWidths);
+  const [requestedLayout, setRequestedLayout] = useState<GraphLayoutFile | null>(null);
+  const appliedLayout = useRef<GraphLayoutFile | null>(null);
   const [cardOpacity, setCardOpacity] = useState(100);
   const [cardBorderWidth, setCardBorderWidth] = useState(0);
   const [connectorWidth, setConnectorWidth] = useState(0);
@@ -926,7 +945,7 @@ export function GraphApp() {
   );
 
   useEffect(() => {
-    if (!displayVm) {
+    if (!displayVm || (requestedLayout !== appliedLayout.current && requestedLayout?.mode !== displayVm.mode)) {
       return;
     }
     closeContextMenu();
@@ -946,7 +965,7 @@ export function GraphApp() {
       ? routed.nodes.map((node) => ({ ...node, data: { ...node.data, fitWidth: fitNodeWidths, vertical } }))
       : routed.nodes;
     setLayoutProbe({ nodes: probeNodes, edges: routed.edges, gen, hiddenFileParents, spacing: appliedSpacing });
-  }, [displayVm, anchorId, overviewGraph, kwargs, expandGroup, layout, appliedSpacing, fitNodeWidths, closeContextMenu]);
+  }, [displayVm, anchorId, overviewGraph, kwargs, expandGroup, layout, appliedSpacing, fitNodeWidths, requestedLayout, closeContextMenu]);
 
   useEffect(() => {
     if (!layoutProbe) {
@@ -1022,7 +1041,13 @@ export function GraphApp() {
       }
 
       const graph = vmRef.current?.entryFileUri ?? "";
-      const positioned = arrangeOutputPorts(laid, le, savedOutputPositions.current, graph);
+      let positioned = laid;
+      if (requestedLayout && requestedLayout !== appliedLayout.current && requestedLayout.mode === vmRef.current?.mode) {
+        positioned = applyGraphLayoutPositions(laid, requestedLayout.positions);
+        savedOutputPositions.current = remapLayoutOutputPorts(requestedLayout.outputPortPositions, "", graph);
+        appliedLayout.current = requestedLayout;
+      }
+      positioned = arrangeOutputPorts(positioned, le, savedOutputPositions.current, graph);
       setNodes((current) => {
         const selected = new Set(current.filter((node) => node.selected).map((node) => node.id));
         return positioned.map((node) => node.type === "binding" ? {
@@ -1045,7 +1070,7 @@ export function GraphApp() {
     return () => {
       cancelled = true;
     };
-  }, [host, layout, layoutProbe, layoutScope, fitNodeWidths, getViewport, setViewport, setEdges, setNodes, moveOutputPort]);
+  }, [host, layout, layoutProbe, layoutScope, fitNodeWidths, requestedLayout, getViewport, setViewport, setEdges, setNodes, moveOutputPort]);
 
   useEffect(() => {
     const dispose = host.onMessage((msg) => {
@@ -1181,6 +1206,57 @@ export function GraphApp() {
     void runExportRef.current?.(defaultExportOptions(format, colorMode));
   }, [uiColorMode]);
 
+  const onSaveLayout = () => {
+    const file: GraphLayoutFile = {
+      version: 1, mode, view: baseView, layout, spacing, fitNodeWidths, cardOpacity,
+      ...(cardBorderWidth ? { cardBorderWidth } : {}),
+      ...(connectorWidth ? { connectorWidth } : {}),
+      theme: sessionThemeOverride, showValueNodes, kwargsMode,
+      kwargOverrides: [...kwargOverrides], expandedGroups: [...expandedGroups],
+      positions: Object.fromEntries(nodes.map(({ id, position }) => [id, position])),
+      outputPortPositions: remapLayoutOutputPorts(savedOutputPositions.current, vm?.entryFileUri ?? "", ""),
+    };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2) + "\n"], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "pfig-layout.json";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const onLoadLayout = async (file: File) => {
+    let saved: GraphLayoutFile;
+    try {
+      saved = parseGraphLayoutFile(await file.text());
+    } catch {
+      window.alert("Could not load this Pfig graph layout file.");
+      return;
+    }
+    if (saved.mode !== mode) onModeChange(saved.mode);
+    else changeSolo(null);
+    setRevealedValueId(null);
+    setViewChoice(saved.view);
+    setExpandedGroups(new Set(saved.expandedGroups));
+    setLayout(saved.layout);
+    setFitNodeWidths(saved.fitNodeWidths);
+    const nextSpacing = {
+      horizontal: spacingPercent(saved.spacing.horizontal), vertical: spacingPercent(saved.spacing.vertical),
+    };
+    setSpacing(nextSpacing);
+    setAppliedSpacing(nextSpacing);
+    setCardOpacity(saved.cardOpacity);
+    setCardBorderWidth(strokeWidthSetting(saved.cardBorderWidth, MAX_CARD_BORDER_WIDTH, 1));
+    setConnectorWidth(strokeWidthSetting(saved.connectorWidth, MAX_CONNECTOR_WIDTH, 0.5));
+    setSessionThemeOverride(saved.theme);
+    setShowValueNodes(saved.showValueNodes);
+    setKwargsMode(saved.kwargsMode);
+    setKwargOverrides(new Set(saved.kwargOverrides));
+    viewportRequest.current = { kind: "fit" };
+    setRequestedLayout(saved);
+  };
+
   const clearEdgeHighlights = useCallback(() => {
     setEdgeHighlight(null);
     setHoveredEdgeId(null);
@@ -1306,6 +1382,9 @@ export function GraphApp() {
           host.setState({ ...host.getState(), spacing: next });
         }}
         onExport={onExport}
+        onSaveLayout={onSaveLayout}
+        onLoadLayout={onLoadLayout}
+        layoutReady={vm?.ok === true && mode === vm.mode && layoutTick > 0 && !layoutProbe && !exportingImage}
       />
       {vm?.ok ? (
         <GraphFocusBar
