@@ -34,12 +34,9 @@ const titleStyle: CSSProperties = {
   opacity: 0.95,
 };
 
-function NodeSwatch(p: { palette: (typeof GRAPH_LEGEND.nodes)[number]["palette"] }) {
+export function NodeSwatch(p: { palette: (typeof GRAPH_LEGEND.nodes)[number]["palette"] }) {
   const { border, background, borderStyle } = p.palette;
-  const swatchBorder =
-    borderStyle === "solid"
-      ? `1px solid ${border}`
-      : `2px ${borderStyle} ${border}`;
+  const swatchBorder = `min(var(--pfig-card-border-width, ${borderStyle === "solid" ? 1 : 2}px), 2px) ${borderStyle} ${border}`;
   return (
     <span
       style={{
@@ -56,16 +53,16 @@ function NodeSwatch(p: { palette: (typeof GRAPH_LEGEND.nodes)[number]["palette"]
   );
 }
 
-function EdgeSample(p: { stroke: string; dashed: boolean }) {
+export function EdgeSample(p: { stroke: string; dashed: boolean }) {
   return (
-    <svg width={22} height={11} aria-hidden style={{ flexShrink: 0 }}>
+    <svg width={22} height={11} aria-hidden style={{ flexShrink: 0, overflow: "visible" }}>
       <line
         x1={2}
         y1={5.5}
         x2={20}
         y2={5.5}
         stroke={p.stroke}
-        strokeWidth={1.5}
+        style={{ strokeWidth: "min(var(--pfig-connector-width, 1.5px), 2.5px)" }}
         strokeLinecap="round"
         strokeDasharray={p.dashed ? "2 4" : undefined}
       />
@@ -74,7 +71,7 @@ function EdgeSample(p: { stroke: string; dashed: boolean }) {
 }
 
 /** Shared legend rows (panel overlay + PNG export node). */
-export function LegendContent() {
+function LegendContent() {
   return (
     <>
       <div style={titleStyle}>Legend</div>
@@ -96,7 +93,7 @@ export function LegendContent() {
   );
 }
 
-export function FileLegendContent() {
+function FileLegendContent() {
   return (
     <section className="pfig-file-legend" aria-label="pfig files">
       <div style={titleStyle}>pfig files</div>

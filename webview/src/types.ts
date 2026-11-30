@@ -88,7 +88,7 @@ export interface GraphComparison {
 
 export interface GraphNodeVM {
   id: string;
-  /** Display title: leaf name for value/alias/external; full id for providers. Qualified path is beside the outgoing handle. */
+  /** Display title: leaf name for value, alias, and external cards, or full id for providers. */
   bindingName: string;
   namespace?: string | null;
   kind: string;

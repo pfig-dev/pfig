@@ -1,6 +1,8 @@
 import type { Edge, Node } from "reactflow";
 
-import { layoutWithElk, layoutNodeSize } from "./elkLayout";
+import {
+  DEFAULT_GRAPH_SPACING, layoutWithElk, layoutNodeSize, scaleGraphGap, type GraphLayout, type GraphSpacing,
+} from "./elkLayout";
 import { COLLAPSED_PROVIDER_HEIGHT } from "./graphBindingConstants";
 
 export const OVERVIEW_CARD_WIDTH = 260;
@@ -27,44 +29,59 @@ export function selectedOverviewFile(nodes: Node[]): { id: string; members: Set<
 }
 
 /** Keep independent cards in file order, even when their heights change. */
-function layoutIndependentBindings(nodes: Node[]): Node[] {
-  const columns = Math.ceil(Math.sqrt(nodes.length));
-  const gap = 24;
+function layoutIndependentBindings(nodes: Node[], layout: GraphLayout, spacing: GraphSpacing): Node[] {
+  if (nodes.length === 0) return nodes;
+  const columns = Math.ceil(Math.sqrt(nodes.length / (layout === "vertical" ? 2 : 1)));
+  const gap = layout === "horizontal" ? 24 : 16;
+  const gapX = scaleGraphGap(gap, spacing.horizontal);
+  const gapY = scaleGraphGap(gap, spacing.vertical);
   const columnWidth = Math.max(...nodes.map((node) => layoutNodeSize(node).width));
   let y = 0;
   const positioned: Node[] = [];
   for (let i = 0; i < nodes.length; i += columns) {
     const row = nodes.slice(i, i + columns);
     positioned.push(...row.map((node, col) => ({
-      ...node, position: { x: col * (columnWidth + gap), y },
+      ...node,
+      position: {
+        x: col * (columnWidth + gapX) + (layout === "vertical" ? 0 : columnWidth - layoutNodeSize(node).width),
+        y,
+      },
     })));
-    y += Math.max(...row.map((node) => layoutNodeSize(node).height)) + gap;
+    y += Math.max(...row.map((node) => layoutNodeSize(node).height)) + gapY;
   }
   return positioned;
 }
 
 /** Use topology for card order, then reserve space for each measured height. */
-async function layoutConnectedBindings(nodes: Node[], edges: Edge[]): Promise<Node[]> {
+async function layoutConnectedBindings(nodes: Node[], edges: Edge[], spacing: GraphSpacing): Promise<Node[]> {
   const base = nodes.map((node) => ({
     ...node,
     data: { estimatedWidth: layoutNodeSize(node).width, estimatedHeight: COLLAPSED_PROVIDER_HEIGHT },
   }));
   const links = edges.map(({ id, source, target }) => ({ id, source, target }));
-  const ordered = await layoutWithElk(base, links, { separateConnectedComponents: false });
+  const ordered = await layoutWithElk(base, links, { separateConnectedComponents: false, spacing });
   const originals = new Map(nodes.map((node) => [node.id, node]));
   const bottomByColumn = new Map<number, number>();
   const positions = new Map<string, Node["position"]>();
   for (const { id, position } of [...ordered].sort((a, b) => a.position.y - b.position.y)) {
     const { x } = position;
-    const y = Math.max(position.y, bottomByColumn.get(x) ?? 0);
+    const { width, height } = layoutNodeSize(originals.get(id)!);
+    const right = x + width;
+    const y = Math.max(position.y, bottomByColumn.get(right) ?? 0);
     positions.set(id, { x, y });
-    bottomByColumn.set(x, y + layoutNodeSize(originals.get(id)!).height + 24);
+    bottomByColumn.set(right, y + height + scaleGraphGap(24, spacing.vertical));
   }
   return nodes.map((node) => ({ ...node, position: positions.get(node.id)! }));
 }
 
 /** Lay out each file's bindings, then place whole files without changing the rendered edges. */
-export async function layoutOverview(nodes: Node[], edges: Edge[]): Promise<Node[]> {
+export async function layoutOverview(
+  nodes: Node[], edges: Edge[], fitNodeWidths = false, layout: GraphLayout = "horizontal",
+  spacing = DEFAULT_GRAPH_SPACING,
+): Promise<Node[]> {
+  const padding = layout === "horizontal" ? GROUP_PADDING : 12;
+  const paddingX = scaleGraphGap(padding, spacing.horizontal);
+  const paddingY = scaleGraphGap(padding, spacing.vertical);
   const roots: Node[] = [];
   const childrenByRoot = new Map<string, Node[]>();
   const rootByNode = new Map<string, string>();
@@ -101,28 +118,31 @@ export async function layoutOverview(nodes: Node[], edges: Edge[]): Promise<Node
     if (!children) return root;
 
     const links = internalEdges.get(root.id);
-    const laid = links?.length
-      ? await layoutConnectedBindings(children, links)
-      : layoutIndependentBindings(children);
+    const laid = !links?.length ? layoutIndependentBindings(children, layout, spacing)
+      : fitNodeWidths || layout !== "horizontal"
+        ? await layoutWithElk(children, links, { separateConnectedComponents: false, layout, spacing })
+        : await layoutConnectedBindings(children, links, spacing);
     const left = Math.min(...laid.map(({ position }) => position.x));
     const top = Math.min(...laid.map(({ position }) => position.y));
-    let width = OVERVIEW_CARD_WIDTH;
-    let height = OVERVIEW_HEADER_HEIGHT;
+    const header = fitNodeWidths ? layoutNodeSize(root) : { width: OVERVIEW_CARD_WIDTH, height: OVERVIEW_HEADER_HEIGHT };
+    let { width, height } = header;
     const placed = laid.map((child) => {
       const pos = {
-        x: child.position.x - left + GROUP_PADDING,
-        y: child.position.y - top + OVERVIEW_HEADER_HEIGHT + GROUP_PADDING,
+        x: child.position.x - left + paddingX,
+        y: child.position.y - top + header.height + paddingY,
       };
       const size = layoutNodeSize(child);
-      width = Math.max(width, pos.x + size.width + GROUP_PADDING);
-      height = Math.max(height, pos.y + size.height + GROUP_PADDING);
+      width = Math.max(width, pos.x + size.width + paddingX);
+      height = Math.max(height, pos.y + size.height + paddingY);
       return { ...child, position: pos };
     });
     positionedChildren.set(root.id, placed);
     return { ...root, data: { ...root.data, estimatedWidth: width, estimatedHeight: height } };
   }));
 
-  const positionedRoots = await layoutWithElk(sizedRoots, [...fileEdges.values()]);
+  const positionedRoots = fileEdges.size
+    ? await layoutWithElk(sizedRoots, [...fileEdges.values()], { layout, spacing })
+    : layoutIndependentBindings(sizedRoots, layout, spacing);
   // React Flow requires parents to appear before their children.
   return [...positionedRoots, ...positionedRoots.flatMap(({ id }) => positionedChildren.get(id) ?? [])];
 }
@@ -130,14 +150,21 @@ export async function layoutOverview(nodes: Node[], edges: Edge[]): Promise<Node
 /** Place bindings as in expanded Overview, but return only absolute binding positions. */
 export async function layoutBindingsOnly(
   bindings: Node[], edges: Edge[], fileParents: ReadonlyMap<string, string>,
+  fitNodeWidths = false, layout: GraphLayout = "horizontal",
+  spacing = DEFAULT_GRAPH_SPACING,
 ): Promise<Node[]> {
+  if (layout !== "horizontal") {
+    return edges.length
+      ? layoutWithElk(bindings, edges, { layout, spacing })
+      : layoutIndependentBindings(bindings, layout, spacing);
+  }
   const files: Node[] = [...new Set(fileParents.values())].map((id) => ({
     id,
     position: { x: 0, y: 0 },
     data: OVERVIEW_FILE_LAYOUT,
   }));
   const grouped = bindings.map((node) => ({ ...node, parentNode: fileParents.get(node.id) }));
-  const laid = await layoutOverview([...files, ...grouped], edges);
+  const laid = await layoutOverview([...files, ...grouped], edges, fitNodeWidths, layout, spacing);
   const positions = new Map(laid.map(({ id, position }) => [id, position]));
   return bindings.map((node) => {
     const file = positions.get(fileParents.get(node.id)!)!;
