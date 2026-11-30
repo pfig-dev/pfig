@@ -1,0 +1,2 @@
+external device ,config/data_dir,num_workers # supplied at launch
+external output_dir
