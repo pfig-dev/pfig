@@ -61,10 +61,11 @@ import { useNodeSingleClick } from "./useNodeSingleClick";
 import "./graphExport.css";
 import "./graphTheme.css";
 import {
-  PngExportController,
-  type ExportPngOpts,
+  GraphExportController,
   type GraphExportColorMode,
-} from "./graphPngExport";
+  type GraphExportFormat,
+  type GraphExportOptions,
+} from "./graphImageExport";
 import { createGraphHostTransport, defaultExportOptions } from "./hostTransport";
 import { GraphDiffActions, GraphDiffControls } from "./GraphDiffControls";
 import { changedArgumentPorts, locateRemovedBranch, omittedArgumentRows, removedBranch, withRemovalOverlay } from "./graphPlanDiff";
@@ -268,7 +269,7 @@ function Toolbar({
   onShowValueNodesChange: (v: boolean) => void;
   kwargsMode: KwargMode;
   onKwargsModeChange: (mode: KwargMode) => void;
-  onExport: () => void;
+  onExport: (format: GraphExportFormat) => void;
 }) {
   return (
     <div
@@ -364,8 +365,11 @@ function Toolbar({
         <button type="button" onClick={onRefresh}>
           Refresh
         </button>
-        <button type="button" onClick={onExport}>
+        <button type="button" onClick={() => onExport("png")}>
           Export PNG
+        </button>
+        <button type="button" onClick={() => onExport("svg")}>
+          Export SVG
         </button>
       </div>
     </div>
@@ -438,7 +442,7 @@ export function GraphApp() {
   const [edges, setEdges, onEdgesChange] = useEdgesState<BindingEdgeDetails[]>([]);
   const [edgeHighlight, setEdgeHighlight] = useState<EdgeHoverHighlight>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
-  const [exportingPng, setExportingPng] = useState(false);
+  const [exportingImage, setExportingImage] = useState(false);
   const [uiColorMode, setUiColorMode] = useState<GraphExportColorMode>(
     host.defaultColorMode
   );
@@ -453,7 +457,7 @@ export function GraphApp() {
   const baseDisplayColorMode = sessionThemeOverride ?? uiColorMode;
   const effectiveColorMode = captureColorMode ?? baseDisplayColorMode;
 
-  const runExportRef = useRef<((opts: ExportPngOpts) => Promise<void>) | null>(null);
+  const runExportRef = useRef<((opts: GraphExportOptions) => Promise<void>) | null>(null);
   const nodesRef = useRef<Node[]>(nodes);
   nodesRef.current = nodes;
   const vmRef = useRef<GraphViewModel | null>(vm);
@@ -648,8 +652,8 @@ export function GraphApp() {
   }, []);
 
   const activeFile = useMemo(
-    () => overview && !exportingPng ? selectedOverviewFile(nodes) : null,
-    [overview, exportingPng, nodes]
+    () => overview && !exportingImage ? selectedOverviewFile(nodes) : null,
+    [overview, exportingImage, nodes]
   );
 
   const displayNodes = useMemo(() => activeFile ? nodes.map((node) => {
@@ -664,8 +668,8 @@ export function GraphApp() {
   }) : nodes, [nodes, activeFile]);
 
   const displayEdges = useMemo(
-    () => edgesWithHoverGlow(edges, edgeHighlight, hoveredEdgeId, activeFile?.members ?? null, exportingPng),
-    [edges, edgeHighlight, hoveredEdgeId, activeFile, exportingPng]
+    () => edgesWithHoverGlow(edges, edgeHighlight, hoveredEdgeId, activeFile?.members ?? null, exportingImage),
+    [edges, edgeHighlight, hoveredEdgeId, activeFile, exportingImage]
   );
 
   const inspectedEdge = useMemo(() =>
@@ -801,6 +805,7 @@ export function GraphApp() {
         const colorMode: GraphExportColorMode =
           sessionThemeOverrideRef.current ?? fromExtension;
         void runExportRef.current?.({
+          format: "png",
           exportDpi,
           exportMaxEdgePx,
           colorMode,
@@ -904,9 +909,9 @@ export function GraphApp() {
     host.requestGraph(mode);
   }, [host, mode]);
 
-  const onExport = useCallback(() => {
+  const onExport = useCallback((format: GraphExportFormat) => {
     const colorMode = sessionThemeOverrideRef.current ?? uiColorMode;
-    void runExportRef.current?.(defaultExportOptions(colorMode));
+    void runExportRef.current?.(defaultExportOptions(format, colorMode));
   }, [uiColorMode]);
 
   const clearEdgeHighlights = useCallback(() => {
@@ -1056,7 +1061,7 @@ export function GraphApp() {
       ) : null}
       <div
         ref={graphMountRef}
-        className={exportingPng ? "pfig-graph-exporting" : undefined}
+        className={exportingImage ? "pfig-graph-exporting" : undefined}
         style={{ flex: 1, position: "relative" }}
         onPointerLeave={(e) => {
           const rt = e.relatedTarget;
@@ -1098,6 +1103,7 @@ export function GraphApp() {
             nodes={displayNodes}
             edges={displayEdges}
             elevateNodesOnSelect={!overview}
+            nodesDraggable={!exportingImage}
             deleteKeyCode={null}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
@@ -1111,17 +1117,17 @@ export function GraphApp() {
             proOptions={{ hideAttribution: true }}
             defaultEdgeOptions={{ interactionWidth: 22 }}
           >
-            {exportingPng ? null : (
+            {exportingImage ? null : (
               <Background
                 gap={16}
                 color={effectiveColorMode === "light" ? "#bbb" : "#444"}
               />
             )}
-            {exportingPng ? null : <Controls />}
-            {!exportingPng && inspectedEdge?.data ? (
+            {exportingImage ? null : <Controls />}
+            {!exportingImage && inspectedEdge?.data ? (
               <EdgeReferenceDetails details={inspectedEdge.data} selected={Boolean(inspectedEdge.selected)} />
             ) : null}
-            {!exportingPng ? (
+            {!exportingImage ? (
               <Panel position="bottom-right">
                 <GraphLegend overview={overview} />
               </Panel>
@@ -1130,14 +1136,13 @@ export function GraphApp() {
               tick={layoutTick}
               disabled={!fitLayout || !!layoutProbe || navigationTarget !== null || navigationLayoutTick.current === layoutTick}
             />
-            <PngExportController
+            <GraphExportController
               runExportRef={runExportRef}
-              nodesRef={nodesRef}
               setNodes={setNodes}
               vmRef={vmRef}
               vscode={host}
               clearHighlights={clearEdgeHighlights}
-              setExportingPng={setExportingPng}
+              setExportingImage={setExportingImage}
               setCaptureColorMode={setCaptureColorMode}
               exportLockRef={exportLockRef}
               overview={overview}
