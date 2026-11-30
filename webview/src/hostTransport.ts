@@ -1,8 +1,17 @@
 import type { GraphViewModel, RangeJson } from "./types";
+import type { GraphLayout, GraphSpacing } from "./elkLayout";
 import type { GraphExportColorMode, GraphExportFormat, GraphExportOptions } from "./graphImageExport";
+import type { OutputPortPositions } from "./graphOutputPorts";
 
-type GraphWebviewState = {
+export type GraphWebviewState = {
   showValueNodes?: boolean;
+  layout?: GraphLayout;
+  cardOpacity?: number;
+  cardBorderWidth?: number;
+  connectorWidth?: number;
+  spacing?: GraphSpacing;
+  outputPortPositions?: OutputPortPositions;
+  /** Legacy: inverted semantics; migrated once to `showValueNodes`. */
   foldValueNodes?: boolean;
 };
 

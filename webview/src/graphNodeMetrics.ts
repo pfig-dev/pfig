@@ -14,7 +14,7 @@ export const BINDING_KW_ROW_H = 22;
 const BINDING_CARD_BOTTOM_SLACK = 12;
 
 /** Horizontal padding on card (`8px` left + right). */
-const BINDING_CARD_PAD_X = 8;
+export const BINDING_CARD_PAD_X = 8;
 
 /** Approximate average monospace char width at `fontSize: 12` (slightly conservative for wrap estimates). */
 const VALUE_PREVIEW_CHAR_W = 7.1;
@@ -147,23 +147,10 @@ const FRESH_OVERLAY_GAP = 8;
 /** Extra height for ELK so estimates are not tight vs real font/wrapping. */
 const ELK_ESTIMATE_HEIGHT_SLACK = 12;
 
-const PATH_ALIAS_BLOCK_PAD = 6;
-const PATH_ALIAS_ROW_EST = 20;
-
-const DEFINITION_FILE_SUBTITLE_H = 14;
-
-function estimateDefinitionFileSubtitleHeight(n: GraphNodeVM): number {
-  if (!n.activeDefinition?.uri) return 0;
-  if (n.freshInstance || n.collection) return 0;
-  return DEFINITION_FILE_SUBTITLE_H;
-}
-
-/** Single qualified path row beside `out` (value / alias / external cards). */
+/** Qualified path row on value, alias, and external cards. */
 function estimateValueLikeQualifiedPathRowHeight(n: GraphNodeVM): number {
-  return n.provider || n.freshInstance || n.collection ? 0 : PATH_ALIAS_BLOCK_PAD + PATH_ALIAS_ROW_EST;
+  return n.provider || n.freshInstance || n.collection ? 0 : BINDING_KW_ROW_H;
 }
-
-const BINDING_PLAIN_BODY_H = 28;
 
 function providerBlockHeight(n: GraphNodeVM): number {
   const rowH = BINDING_KW_ROW_H;
@@ -186,10 +173,7 @@ function providerBlockHeight(n: GraphNodeVM): number {
       (ov.length > 0 ? FRESH_OVERLAY_GAP + estimateFreshOverlayKwargRowsHeight(ov) : 0)
     );
   }
-  if (n.binding?.valuePreview) {
-    return 0;
-  }
-  return BINDING_PLAIN_BODY_H;
+  return 0;
 }
 
 export function canCollapseKwargs(n: Pick<GraphNodeVM, "provider" | "freshInstance">): boolean {
@@ -210,7 +194,6 @@ export function estimateBindingCardSize(
     : n.binding?.valuePreview ? estimateValuePreviewBlockHeight(n.binding.valuePreview) : 0;
   const contentH =
     BINDING_HEADER_CONTENT_H +
-    estimateDefinitionFileSubtitleHeight(n) +
     estimateValueLikeQualifiedPathRowHeight(n) +
     providerBlockHeight(n) +
     bindingSectionH +

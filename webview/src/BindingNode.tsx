@@ -1,24 +1,23 @@
 import { Fragment, memo, useContext, useLayoutEffect, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Handle, Position, useUpdateNodeInternals } from "reactflow";
 import { nodeBadgeLabels } from "./graphNodeBadges";
-import { NodeToolbar } from "./NodeToolbar";
-import { useNodeSingleClick } from "./useNodeSingleClick";
-import type { FocusDirection } from "./graphFocus";
 import { BindingValuePreview } from "./BindingValuePreview";
 import { useGraphHighlight } from "./graphHighlightContext";
 import { resolveNodePalette } from "./graphNodeTheme";
-import { BINDING_KW_ROW_H, canCollapseKwargs } from "./graphNodeMetrics";
+import { BINDING_CARD_PAD_X, BINDING_KW_ROW_H, canCollapseKwargs } from "./graphNodeMetrics";
 import { COLLAPSED_PROVIDER_HEIGHT, COLLAPSED_PROVIDER_INPUT, OVERVIEW_GROUP_INPUT } from "./graphBindingConstants";
 import { FRESH_BASE_PORT, type DiffStatus, type GraphNodeVM, type KwargVM } from "./types";
 import { BindingFieldDelta } from "./BindingFieldDelta";
 import { GraphDiffActions } from "./GraphDiffControls";
 import { changedArgumentPorts, diffFieldPort, omittedArgumentRows } from "./graphPlanDiff";
+import { BindingOutputPort } from "./BindingOutputPort";
+import { outputPortMinHeight, type OutputPort } from "./graphOutputPorts";
 
 const STATUS_LABEL: Record<DiffStatus, string> = { added: "+ Added", modified: "~ Modified", removed: "− Removed" };
 
 const PATH_ALIAS_TRUNC = 36;
 
-/** Qualified path shown beside the outgoing handle (matches merged-alias rows). */
+/** Qualified path shown on value cards and in output-port tooltips. */
 function qualifiedOutgoingPath(n: GraphNodeVM): string {
   return n.primaryPathId ?? n.id;
 }
@@ -43,16 +42,14 @@ function definitionFileBasename(uri: string | undefined): string | undefined {
 /** Same size and white ring for all left-side kwarg / binding sinks. */
 function leftKwargSinkHandleStyle(
   rowCenterPx: number | "center",
-  color: string
+  color: string,
+  borderInset: number,
 ): CSSProperties {
-  const vertical: Pick<CSSProperties, "top" | "transform"> =
-    rowCenterPx === "center"
-      ? { top: "50%", transform: "translateY(-50%)" }
-      : { top: rowCenterPx, transform: "translateY(-50%)" };
   return {
-    left: -6,
+    left: -borderInset,
+    top: rowCenterPx === "center" ? "50%" : rowCenterPx,
+    transform: "translate(-50%, -50%)",
     position: "absolute",
-    ...vertical,
     width: 6,
     height: 6,
     minWidth: 6,
@@ -64,31 +61,24 @@ function leftKwargSinkHandleStyle(
   };
 }
 
-const sinkRowHover: CSSProperties = {
+const sinkRowHover = {
   borderRadius: 4,
   marginLeft: -4,
   paddingLeft: 4,
   marginRight: -4,
-};
+} satisfies CSSProperties;
 
-function kwargValueSpans(k: KwargVM) {
-  if (k.valueKind === "foldedRef" && k.foldedDisplayShort) {
+function kwargValueSpans(k: KwargVM, fitWidth: boolean) {
+  const foldedLabel = fitWidth ? k.foldedDisplayFull ?? k.foldedDisplayShort : k.foldedDisplayShort;
+  if (k.valueKind === "foldedRef" && foldedLabel) {
     return (
       <span
-        style={{
-          marginLeft: 6,
-          color: "var(--pfig-muted)",
-          cursor: "pointer",
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-          whiteSpace: "nowrap",
-          minWidth: 0,
-          flex: 1,
-        }}
+        className="pfig-kwarg-value"
+        style={{ color: "var(--pfig-muted)", cursor: "pointer" }}
         data-graph-target={k.foldedTargetId ?? undefined}
         title={k.foldedDisplayFull ?? undefined}
       >
-        {k.foldedDisplayShort}
+        {foldedLabel}
       </span>
     );
   }
@@ -135,9 +125,9 @@ function kwargValueSpans(k: KwargVM) {
   return null;
 }
 
-function kwDisplaySuffix(k: KwargVM) {
+function kwDisplaySuffix(k: KwargVM, fitWidth: boolean) {
   if (k.valueKind === "foldedRef") {
-    return kwargValueSpans(k);
+    return kwargValueSpans(k, fitWidth);
   }
   if (k.valueKind === "freshNested") {
     return (
@@ -152,28 +142,31 @@ function kwDisplaySuffix(k: KwargVM) {
   if (k.valueKind === "collectionNested") {
     return null;
   }
-  return kwargValueSpans(k);
+  return kwargValueSpans(k, fitWidth);
 }
 
 export const BindingNode = memo(function BindingNode({
   id,
   data,
+  measureWidth = false,
 }: {
   id?: string;
+  measureWidth?: boolean;
   data: GraphNodeVM & {
     kwargPortIds: string[];
+    outputPorts?: readonly OutputPort[];
+    moveOutputPort?: (nodeId: string, portId: string, position: number | null, commit: boolean) => void;
     estimatedWidth: number;
     estimatedHeight: number;
+    fitWidth?: boolean;
+    vertical?: boolean;
     hasGroupedInput?: boolean;
     kwargsCollapsed?: boolean;
     collapsedHeight?: number;
-    toggleKwargs?: (id: string) => void;
-    soloDirection: FocusDirection | null;
-    toggleSolo: (id: string, direction: FocusDirection) => void;
   };
 }) {
   const n = data;
-  const singleClick = useNodeSingleClick();
+  const fitWidth = n.fitWidth ?? false;
   const palette = resolveNodePalette(n);
   const gh = useGraphHighlight();
   const actions = useContext(GraphDiffActions);
@@ -208,11 +201,11 @@ export const BindingNode = memo(function BindingNode({
   useLayoutEffect(() => {
     // Refresh handle positions after switching between a shared input and argument ports.
     if (id) updateNodeInternals(id);
-  }, [id, n.kwargsCollapsed, n.hasGroupedInput, n.kwargPortIds, updateNodeInternals]);
+  }, [id, n.kwargsCollapsed, n.hasGroupedInput, n.kwargPortIds, n.outputPorts, n.estimatedWidth, n.estimatedHeight, n.vertical, updateNodeInternals]);
   const collSlots = n.collection?.slots ?? [];
   const rowH = BINDING_KW_ROW_H;
   const fi = n.freshInstance;
-  const badges = nodeBadgeLabels(n.kind, n.flags);
+  const badges = nodeBadgeLabels(n.flags);
 
   const isExternal = Boolean(n.flags?.isExternal || n.kind === "external");
   const extMissing = Boolean(n.binding?.externalMissing);
@@ -220,17 +213,13 @@ export const BindingNode = memo(function BindingNode({
     ? <BindingFieldDelta field={shownValue} />
     : n.binding?.valuePreview ? <BindingValuePreview binding={n.binding} /> : null;
   const showBindingIn = !n.provider && !fi && !n.collection;
-  const defFileSubtitle =
-    showBindingIn && n.activeDefinition?.uri
-      ? definitionFileBasename(n.activeDefinition.uri)
-      : undefined;
-  const providerDefFileSubtitle =
-    n.provider && n.activeDefinition?.uri
-      ? definitionFileBasename(n.activeDefinition.uri)
-      : undefined;
+  const fileUri = n.activeDefinition?.uri || n.sourceFileUri;
+  const filename = definitionFileBasename(fileUri ?? undefined);
+  const overrideLine = n.flags?.isOverridden && n.activeDefinition
+    ? n.activeDefinition.range.start.line + 1 : undefined;
   const outgoingPathLabel = qualifiedOutgoingPath(n);
   const outgoingPathShow =
-    outgoingPathLabel.length > PATH_ALIAS_TRUNC
+    !fitWidth && outgoingPathLabel.length > PATH_ALIAS_TRUNC
       ? `${outgoingPathLabel.slice(0, PATH_ALIAS_TRUNC - 1)}…`
       : outgoingPathLabel;
 
@@ -264,60 +253,116 @@ export const BindingNode = memo(function BindingNode({
   const boxShadowParts: string[] = [];
   if (nodeConnectionGlow) boxShadowParts.push(nodeConnectionGlow);
 
-  const cardBorder =
-    palette.borderStyle === "solid"
-      ? `1px solid ${palette.border}`
-      : `2px ${palette.borderStyle} ${palette.border}`;
+  const borderWidth = palette.borderStyle === "solid" ? 1 : 2;
+  // Rows start at the card padding edge, with a negative margin on argument rows.
+  const contentBorderInset = BINDING_CARD_PAD_X + borderWidth / 2;
+  const contentInputStyle = leftKwargSinkHandleStyle("center", palette.sinkHandle, contentBorderInset);
+  const argumentInputStyle = leftKwargSinkHandleStyle(
+    rowH / 2, palette.sinkHandle, contentBorderInset + sinkRowHover.marginLeft,
+  );
 
   const collapsible = canCollapseKwargs(n);
-  const collapseArgs = collapsible && !n.kwargsCollapsed && n.toggleKwargs ? (
-    <button
-      type="button"
-      className="pfig-kwargs-toggle nodrag nopan"
-      title="Hide arguments"
-      aria-label={`Collapse arguments for ${outgoingPathLabel}`}
-      aria-expanded={true}
-      onClick={(event) => {
-        event.stopPropagation();
-        n.toggleKwargs?.(n.id);
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") event.stopPropagation();
-      }}
-    >
-      <span aria-hidden="true">−</span>
-    </button>
-  ) : null;
-  const toolbar = (
-    <NodeToolbar
-      label={outgoingPathLabel}
-      active={n.soloDirection}
-      onToggle={(direction) => n.toggleSolo(n.id, direction)}
-      collapse={collapseArgs}
-    />
+  const headingMinWidth = measureWidth && n.vertical
+    ? Math.max(0, Math.min(n.estimatedWidth, 12 + n.kwargPortIds.length * 8) - 2 * (BINDING_CARD_PAD_X + borderWidth))
+    : undefined;
+  const heading = (
+    <div className="pfig-binding-title" style={{ minWidth: headingMinWidth }} onPointerEnter={setSourceHover}>
+      <div className="pfig-binding-heading">
+        {collapsible && n.kwargsCollapsed ? (
+          <button
+            type="button"
+            className="pfig-provider-expand nopan"
+            aria-label={`Expand arguments for ${outgoingPathLabel}`}
+            aria-expanded={false}
+            title={outgoingPathLabel}
+            style={titleStyle}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+            }}
+          >
+            {wrapBindingPath(n.bindingName)}
+          </button>
+        ) : (
+          <span title={outgoingPathLabel} style={{ fontWeight: 600, ...titleStyle }}>{wrapBindingPath(n.bindingName)}</span>
+        )}
+        {statusBadge}
+        {hide}
+      </div>
+      {filename ? (
+        <span
+          className="pfig-definition-filename"
+          data-override={overrideLine !== undefined || undefined}
+          title={overrideLine === undefined ? fileUri ?? undefined : `Override in ${fileUri}:${overrideLine}`}
+        >
+          {filename}{overrideLine === undefined ? "" : `:${overrideLine}`}
+        </span>
+      ) : null}
+    </div>
   );
-  const cardStyle: CSSProperties = {
+  const cardStyle: CSSProperties & Record<`--${string}`, string> = {
     position: "relative",
-    width: n.estimatedWidth,
-    minWidth: n.estimatedWidth,
+    minHeight: outputPortMinHeight(n.outputPorts?.length ?? 0),
+    width: measureWidth ? "max-content" : n.estimatedWidth,
+    minWidth: "min-content",
     maxWidth: n.estimatedWidth,
     boxSizing: "border-box",
-    border: cardBorder,
+    border: `${borderWidth}px ${palette.borderStyle} var(--pfig-card-structural-border, ${palette.border})`,
     borderRadius: 6,
-    background: `linear-gradient(${palette.background}, ${palette.background}), var(--pfig-body-bg)`,
+    "--pfig-card-fill": `linear-gradient(${palette.background}, ${palette.background}), var(--pfig-body-bg)`,
+    "--pfig-card-border-color": palette.border,
+    "--pfig-card-border-style": palette.borderStyle,
+    "--pfig-card-border-inset": `${-borderWidth}px`,
     color: "var(--pfig-fg, #ccc)",
     fontSize: 12,
-    padding: "6px 8px",
+    padding: `6px ${BINDING_CARD_PAD_X}px`,
     boxShadow: boxShadowParts.length ? boxShadowParts.join(", ") : undefined,
     transition: "box-shadow 0.14s ease-out",
   };
+  const cardHandles = (
+    <>
+      <span className="pfig-card-border" aria-hidden />
+      {n.vertical && n.kwargPortIds.map((id, index) => {
+        const port = id.startsWith("kw-") ? id.slice(3) : id;
+        return (
+          <Handle
+            key={id}
+            type="target"
+            position={Position.Top}
+            id={id}
+            title={port === "__collapsed__" ? "Arguments" : port}
+            onPointerEnter={() => setSinkHover(port)}
+            style={{
+              left: `${(index + 1) * 100 / (n.kwargPortIds.length + 1)}%`,
+              background: palette.sinkHandle,
+            }}
+          />
+        );
+      })}
+      {n.outputPorts ? n.outputPorts.map((port) => (
+        <BindingOutputPort
+          key={port.id}
+          port={port}
+          color={palette.sourceHandle}
+          onHover={() => gh?.setHighlight({ kind: "source", nodeId: n.id, handle: port.id })}
+          onMove={n.moveOutputPort && ((position, commit) => n.moveOutputPort?.(n.id, port.id, position, commit))}
+        />
+      )) : <Handle
+        type="source"
+        position={n.vertical ? Position.Bottom : Position.Right}
+        id="out"
+        title={outgoingPathLabel}
+        onPointerEnter={setSourceHover}
+        style={{ background: palette.sourceHandle }}
+      />}
+    </>
+  );
 
   const argument = (k: KwargVM, overlay = false) => {
     const field = fields.find((f) => diffFieldPort(f) === k.name);
     return (
       <>
         <span className={`pfig-kwarg-name${field ? " pfig-diff-field-name" : ""}`} title={k.name}>{k.name}</span>
-        {field ? <BindingFieldDelta field={field} /> : overlay ? kwargValueSpans(k) : kwDisplaySuffix(k)}
+        {field ? <BindingFieldDelta field={field} /> : overlay ? kwargValueSpans(k, fitWidth) : kwDisplaySuffix(k, fitWidth)}
       </>
     );
   };
@@ -329,8 +374,8 @@ export const BindingNode = memo(function BindingNode({
       onPointerEnter={() => setSinkHover(port)}
       style={{ display: "flex", alignItems: "center", minHeight: rowH, minWidth: 0, position: "relative", ...sinkRowHover }}
     >
-      <Handle type="target" position={Position.Left} id={`kw-${port}`}
-        style={leftKwargSinkHandleStyle(rowH / 2, palette.sinkHandle)} />
+      {!n.vertical && <Handle type="target" position={Position.Left} id={`kw-${port}`}
+        style={argumentInputStyle} />}
       {content}
     </div>
   );
@@ -356,8 +401,8 @@ export const BindingNode = memo(function BindingNode({
   </>;
   const oldPorts = n.oldPorts?.map(({ port, label }) => (
     <div key={port} className="pfig-diff-old-port" onPointerEnter={() => setSinkHover(port)}>
-      <Handle type="target" position={Position.Left} id={`kw-${port}`}
-        style={leftKwargSinkHandleStyle("center", palette.sinkHandle)} />
+      {!n.vertical && <Handle type="target" position={Position.Left} id={`kw-${port}`}
+        style={contentInputStyle} />}
       <span title={label}>{label} (old input)</span>
     </div>
   ));
@@ -371,51 +416,22 @@ export const BindingNode = memo(function BindingNode({
       <div
         className={`binding-node binding-node--${palette.visualKind} pfig-provider-collapsed`}
         data-diff-status={status}
-        onClick={(event) => {
-          const target = event.target;
-          if (target instanceof Element && target.closest("[data-graph-target], .react-flow__handle, .pfig-node-toolbar, .pfig-diff-action")) return;
-          singleClick(event, () => n.toggleKwargs?.(n.id));
-        }}
         onPointerLeave={onCardPointerLeave}
-        style={{ ...cardStyle, minHeight: COLLAPSED_PROVIDER_HEIGHT, height: n.collapsedHeight }}
-        title={[outgoingPathLabel, n.activeDefinition?.uri, ...badges].filter(Boolean).join("\n")}
+        style={{ ...cardStyle, minHeight: Math.max(COLLAPSED_PROVIDER_HEIGHT, outputPortMinHeight(n.outputPorts?.length ?? 0)), height: n.collapsedHeight }}
+        title={[outgoingPathLabel, fileUri, ...badges].filter(Boolean).join("\n")}
       >
-        <Handle
-          type="source"
-          position={Position.Right}
-          id="out"
-          title={outgoingPathLabel}
-          onPointerEnter={setSourceHover}
-          style={{ top: "50%", background: palette.sourceHandle }}
-        />
-        <div className="pfig-binding-title pfig-node-title" onPointerEnter={setSourceHover}>
-          <button
-            type="button"
-            className="pfig-provider-expand nodrag nopan"
-            aria-label={`Expand arguments for ${outgoingPathLabel}`}
-            aria-expanded={false}
-            title={outgoingPathLabel}
-            style={titleStyle}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === " ") event.stopPropagation();
-            }}
-          >
-            {wrapBindingPath(n.bindingName)}
-          </button>
-          {statusBadge}
-          {hide}
-          {toolbar}
-        </div>
+        {cardHandles}
+        {heading}
         {fi ? (
           <div className="pfig-collapsed-input-row">
-            <Handle
+            {!n.vertical && <Handle
               type="target"
               position={Position.Left}
               id={`kw-${FRESH_BASE_PORT}`}
               title="Base provider"
               onPointerEnter={() => setSinkHover(FRESH_BASE_PORT)}
-              style={{ ...leftKwargSinkHandleStyle("center", palette.sinkHandle), left: -11 }}
-            />
+              style={contentInputStyle}
+            />}
             {freshBase ? <BindingFieldDelta field={freshBase} /> : (
               <div className="pfig-provider-callable" data-graph-target={fi.baseProviderId}
                 style={{ color: palette.accent, cursor: "pointer" }} title={fi.baseProviderId}>
@@ -432,13 +448,13 @@ export const BindingNode = memo(function BindingNode({
           <div className="pfig-collapsed-changes">{shownRows.map((k) => argumentRow(k, Boolean(fi)))}</div>
         ) : null}
         <div className="pfig-collapsed-input-row pfig-hidden-kwargs" onPointerEnter={() => setSinkHover("__collapsed__")}>
-          <Handle
+          {!n.vertical && <Handle
             type="target"
             position={Position.Left}
             id={COLLAPSED_PROVIDER_INPUT}
             title="Arguments"
-            style={{ ...leftKwargSinkHandleStyle("center", palette.sinkHandle), left: -11 }}
-          />
+            style={contentInputStyle}
+          />}
           {hiddenCount > 0 || (shownRows.length === 0 && !removed.length && !notAccepted.length)
             ? `${hiddenCount} ${hiddenCount === 1 ? "argument" : "arguments"} hidden`
             : null}
@@ -456,175 +472,44 @@ export const BindingNode = memo(function BindingNode({
       style={cardStyle}
       title={cardTitle}
     >
-      {n.hasGroupedInput ? (
-        <Handle type="target" position={Position.Left} id={OVERVIEW_GROUP_INPUT} className="pfig-group-link-handle" />
+      {cardHandles}
+      {!n.vertical && n.hasGroupedInput ? (
+        <Handle type="target" position={Position.Left} id={OVERVIEW_GROUP_INPUT}
+          className="pfig-group-link-handle" style={{ left: -borderWidth / 2 }} />
       ) : null}
-      {n.flags?.isOverridden && n.activeDefinition ? (
-        <div className="pfig-override-source" title={n.activeDefinition.uri}>
-          Override in {definitionFileBasename(n.activeDefinition.uri)}:{n.activeDefinition.range.start.line + 1}
+      {heading}
+      {badges.length > 0 ? (
+        <div className="pfig-binding-badges">
+          {badges.map((badge) => <span key={badge}>{badge}</span>)}
         </div>
       ) : null}
-      {!showBindingIn ? (
-        <Handle
-          type="source"
-          position={Position.Right}
-          id="out"
-          onPointerEnter={setSourceHover}
-          title={outgoingPathLabel}
-          style={{ top: 18, background: palette.sourceHandle }}
-        />
-      ) : null}
-
-      {showBindingIn ? (
-        <Handle
-          type="target"
-          position={Position.Left}
-          id="kw-__binding__"
-          onPointerEnter={() => setSinkHover("__binding__")}
-          style={leftKwargSinkHandleStyle("center", palette.sinkHandle)}
-        />
-      ) : null}
-
       {showBindingIn ? (
         <>
-          <div onPointerEnter={setSourceHover}>
-            <div className="pfig-binding-title pfig-node-title" style={{ marginBottom: defFileSubtitle ? 2 : 4 }}>
-              <span title={outgoingPathLabel} style={{ fontWeight: 600, ...titleStyle }}>{wrapBindingPath(n.bindingName)}</span>
-              {statusBadge}
-              {hide}
-              {toolbar}
-            </div>
-            {defFileSubtitle ? (
-              <div
-                style={{
-                  fontSize: 10,
-                  color: "var(--pfig-muted)",
-                  marginBottom: 4,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                }}
-                title={n.activeDefinition?.uri}
-              >
-                {defFileSubtitle}
-              </div>
-            ) : null}
-            {badges.length > 0 ? (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 4 }}>
-                {badges.map((t) => (
-                  <span
-                    key={t}
-                    style={{
-                      fontSize: 10,
-                      padding: "1px 6px",
-                      borderRadius: 4,
-                      background: "var(--pfig-badge-bg)",
-                      color: "var(--pfig-badge-fg)",
-                    }}
-                  >
-                    {t}
-                  </span>
-                ))}
-              </div>
-            ) : null}
-            <div style={{ marginTop: 4, marginBottom: 2 }}>
-              <div
-                style={{
-                  position: "relative",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "flex-end",
-                  minHeight: BINDING_KW_ROW_H,
-                  marginBottom: 2,
-                  paddingRight: 4,
-                }}
-              >
-                <span
-                  style={{
-                    fontFamily: "monospace",
-                    fontSize: 10,
-                    color: "var(--pfig-muted)",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                    flex: 1,
-                    minWidth: 0,
-                    marginRight: 6,
-                    textAlign: "right",
-                  }}
-                  title={outgoingPathLabel}
-                >
-                  {outgoingPathShow}
-                </span>
-                <Handle
-                  type="source"
-                  position={Position.Right}
-                  id="out"
-                  title={outgoingPathLabel}
-                  onPointerEnter={setSourceHover}
-                  style={{
-                    position: "absolute",
-                    right: -6,
-                    top: "50%",
-                    transform: "translateY(-50%)",
-                    background: palette.sourceHandle,
-                  }}
-                />
-              </div>
-            </div>
-          </div>
           <div
-            onPointerEnter={() => setSinkHover("__binding__")}
-            style={{ minHeight: preview ? undefined : 20 }}
+            className="pfig-outgoing-path-row"
+            style={{ minHeight: rowH }}
+            onPointerEnter={setSourceHover}
           >
-            {preview}
+            {!n.vertical && (
+              <Handle
+                type="target"
+                position={Position.Left}
+                id="kw-__binding__"
+                onPointerEnter={() => setSinkHover("__binding__")}
+                style={contentInputStyle}
+              />
+            )}
+            <span className="pfig-outgoing-path" title={outgoingPathLabel}>{outgoingPathShow}</span>
           </div>
+          {preview ? <div onPointerEnter={() => setSinkHover("__binding__")}>{preview}</div> : null}
         </>
       ) : (
         <>
-          <div onPointerEnter={setSourceHover}>
-            <div className="pfig-binding-title pfig-node-title" style={{ marginBottom: providerDefFileSubtitle ? 2 : 4 }}>
-              <span title={outgoingPathLabel} style={{ fontWeight: 600, ...titleStyle }}>{wrapBindingPath(n.bindingName)}</span>
-              {statusBadge}
-              {hide}
-              {toolbar}
-            </div>
-            {providerDefFileSubtitle ? (
-              <div
-                style={{
-                  fontSize: 10,
-                  color: "var(--pfig-muted)",
-                  marginBottom: 4,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                }}
-                title={n.activeDefinition?.uri}
-              >
-                {providerDefFileSubtitle}
-              </div>
-            ) : null}
-            {badges.length > 0 ? (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 4 }}>
-                {badges.map((t) => (
-                  <span
-                    key={t}
-                    style={{
-                      fontSize: 10,
-                      padding: "1px 6px",
-                      borderRadius: 4,
-                      background: "var(--pfig-badge-bg)",
-                      color: "var(--pfig-badge-fg)",
-                    }}
-                  >
-                    {t}
-                  </span>
-                ))}
-              </div>
-            ) : null}
+          {/* A child margin would collapse in the viewer but stay inside the fixed-height export clone. */}
+          <div onPointerEnter={setSourceHover} style={{ marginBottom: n.provider ? 6 : undefined }}>
             {n.provider ? (
               <div
-                style={{ fontFamily: "monospace", marginBottom: 6, cursor: "pointer" }}
+                style={{ fontFamily: "monospace", cursor: "pointer" }}
                 className="clickable-callable pfig-wrap-preview"
                 title={n.provider.callableFqn}
               >
@@ -655,16 +540,15 @@ export const BindingNode = memo(function BindingNode({
                     alignItems: "center",
                     minHeight: rowH,
                     position: "relative",
-                    paddingLeft: 6,
                     ...sinkRowHover,
                   }}
                 >
-                  <Handle
+                  {!n.vertical && <Handle
                     type="target"
                     position={Position.Left}
                     id={hid}
-                    style={leftKwargSinkHandleStyle(rowH / 2, palette.sinkHandle)}
-                  />
+                    style={argumentInputStyle}
+                  />}
                   <span className="pfig-wrap-preview" style={{ fontFamily: "monospace", color: "var(--pfig-kw-label)" }}>
                     {s.label}
                   </span>
@@ -698,18 +582,17 @@ export const BindingNode = memo(function BindingNode({
               display: "flex",
               alignItems: "center",
               minHeight: rowH,
-              paddingLeft: 6,
               fontFamily: "monospace",
               marginBottom: 6,
               ...sinkRowHover,
             }}
           >
-            <Handle
+            {!n.vertical && <Handle
               type="target"
               position={Position.Left}
               id={`kw-${FRESH_BASE_PORT}`}
-              style={leftKwargSinkHandleStyle(rowH / 2, palette.sinkHandle)}
-            />
+              style={argumentInputStyle}
+            />}
             {freshBase ? <BindingFieldDelta field={freshBase} /> : (
               <span className="pfig-wrap-preview" data-graph-target={fi.baseProviderId} style={{ color: palette.accent, cursor: "pointer" }} title={fi.baseProviderId}>
                 @{fi.baseProviderBindingName}

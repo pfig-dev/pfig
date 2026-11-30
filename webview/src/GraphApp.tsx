@@ -6,15 +6,18 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import ReactFlow, {
+  applyNodeChanges,
   Background,
   Controls,
   MarkerType,
   Panel,
   type Edge,
   type Node,
+  type NodeChange,
   type NodeTypes,
   useEdgesState,
   useNodesState,
@@ -33,7 +36,7 @@ import {
   layoutBindingsOnly, layoutOverview, OVERVIEW_FILE_LAYOUT, selectedOverviewFile, SELECTED_FILE_Z,
 } from "./overviewLayout";
 import { canCollapseKwargs, estimateBindingCardSize } from "./graphNodeMetrics";
-import { COLLAPSED_PROVIDER_INPUT, OVERVIEW_GROUP_INPUT } from "./graphBindingConstants";
+import { COLLAPSED_PROVIDER_HEIGHT, COLLAPSED_PROVIDER_INPUT, OVERVIEW_GROUP_INPUT } from "./graphBindingConstants";
 import { LegendExportNode } from "./LegendExportNode";
 import {
   type EdgeHoverHighlight,
@@ -42,18 +45,22 @@ import {
   GraphHighlightContext,
 } from "./graphHighlightContext";
 import { GraphLegend } from "./graphLegend";
-import { EDGE_STROKE_SHARED } from "./graphNodeTheme";
+import { EDGE_STROKE_SHARED, FRESH_EDGE_DASHARRAY } from "./graphNodeTheme";
 import {
-  measureBindingCardHeightsFromMeasureLayer,
+  measureGraphCards,
   PFIG_MEASURE_ID_ATTR,
   waitNextPaint,
 } from "./graphDomMeasure";
 import { transformCompactNamespaces } from "./graphCompactNamespaces";
 import { bundleBindingEdges, type BindingEdgeDetails } from "./graphEdgeBundles";
 import { bindingFlowEdges, EDGE_COUNT_STYLE } from "./graphBindingFlowEdges";
+import {
+  applyOutputPortPositions, arrangeOutputPorts, outputHandleId, outputPortKey, outputPortMinHeight, prepareOutputPorts,
+  type OutputPortPositions,
+} from "./graphOutputPorts";
 import { EdgeReferenceDetails } from "./EdgeReferenceDetails";
 import { transformFoldValueNodes } from "./graphFoldValueNodes";
-import { collectKwargPortIds } from "./elkLayout";
+import { collectKwargPortIds, DEFAULT_GRAPH_SPACING, type GraphLayout, type GraphSpacing } from "./elkLayout";
 import { FRESH_BASE_PORT, type GraphEdgeVM, type GraphNodeVM, type GraphViewModel } from "./types";
 import { findNavigationNode } from "./graphNavigation";
 import { anchorViewport } from "./graphViewport";
@@ -66,13 +73,22 @@ import {
   type GraphExportFormat,
   type GraphExportOptions,
 } from "./graphImageExport";
-import { createGraphHostTransport, defaultExportOptions } from "./hostTransport";
+import { createGraphHostTransport, defaultExportOptions, type GraphWebviewState } from "./hostTransport";
 import { GraphDiffActions, GraphDiffControls } from "./GraphDiffControls";
 import { changedArgumentPorts, locateRemovedBranch, omittedArgumentRows, removedBranch, withRemovalOverlay } from "./graphPlanDiff";
+import { CARD_ALIGNMENTS, cardAlignmentPositions, isSelectedBindingCard, keepSelectedCardsTogether, type CardAlignment } from "./graphCardSelection";
+import { GraphContextMenu, type GraphMenuAnchor, type GraphMenuItem } from "./GraphContextMenu";
 
 const nodeTypes: NodeTypes = { binding: BindingNode, sourceGroup: OverviewGroupNode, legend: LegendExportNode };
 const OVERVIEW_THRESHOLD = 50;
 const MAX_NODE_ZOOM = 8;
+const CARD_SELECTION_KEYS = ["Shift", "Control", "Meta"];
+const SOLO_ACTIONS = [
+  { direction: "dependencies", label: "Solo dependencies" },
+  { direction: "both", label: "Solo both directions" },
+  { direction: "dependents", label: "Solo dependents" },
+] as const;
+const defaultFitNodeWidths = new URLSearchParams(window.location.search).get("fitNodeWidths") === "1";
 type GraphView = "overview" | "bindings";
 type SoloTarget = { kind: "file" | "binding"; id: string; direction: FocusDirection };
 
@@ -92,11 +108,34 @@ type LayoutProbe = {
   edges: Edge[];
   gen: number;
   hiddenFileParents: ReadonlyMap<string, string> | null;
+  spacing: GraphSpacing;
 };
 
 type BindingCardData = ComponentProps<typeof BindingNode>["data"];
 
 type KwargMode = "collapsed" | "expanded";
+function isGraphLayout(value: unknown): value is GraphLayout {
+  return value === "horizontal" || value === "compact" || value === "vertical";
+}
+
+const MIN_SPACING = 25;
+const MAX_SPACING = 250;
+const SPACING_STEP = 5;
+const MAX_CARD_BORDER_WIDTH = 6;
+const MAX_CONNECTOR_WIDTH = 8;
+
+function spacingPercent(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.min(MAX_SPACING, Math.max(MIN_SPACING, Math.round(value / SPACING_STEP) * SPACING_STEP))
+    : 100;
+}
+
+function strokeWidthSetting(value: unknown, max: number, step: number): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.min(max, Math.max(0, Math.round(value / step) * step))
+    : 0;
+}
+
 
 type KwargDisplay = {
   isCollapsed: (node: GraphNodeVM) => boolean;
@@ -106,9 +145,7 @@ type KwargDisplay = {
 function bindingFlowNodes(
   nodes: readonly GraphNodeVM[],
   anchorId: string | null,
-  toggleSolo: (id: string, direction: FocusDirection) => void,
   kwargs: KwargDisplay,
-  soloDirection: FocusDirection | null,
   groupedInputs?: ReadonlySet<string>
 ): Node[] {
   return nodes.map((n) => {
@@ -139,9 +176,6 @@ function bindingFlowNodes(
         kwargPortIds: collapsedPorts ?? (hasGroupedInput ? [...kwargPortIds, OVERVIEW_GROUP_INPUT] : kwargPortIds),
         hasGroupedInput,
         kwargsCollapsed,
-        toggleKwargs: kwargs.toggle,
-        soloDirection: n.id === anchorId ? soloDirection : null,
-        toggleSolo,
         estimatedWidth: w,
         estimatedHeight: h,
       },
@@ -154,10 +188,6 @@ function overviewToFlow(
   { groups, bindings, bindingParents, links }: GraphOverview,
   kwargs: KwargDisplay,
   expand: (id: string) => void,
-  collapse: (id: string) => void,
-  fileSolo: SoloTarget | null,
-  toggleFileSolo: (id: string, direction: FocusDirection, expanded: boolean) => void,
-  toggleBindingSolo: (id: string, direction: FocusDirection) => void
 ): Pick<LayoutProbe, "nodes" | "edges"> {
   const groupIds = new Set(groups.map(({ id }) => id));
   const nodes: Node[] = [];
@@ -174,14 +204,11 @@ function overviewToFlow(
         ...group,
         ...OVERVIEW_FILE_LAYOUT,
         expand,
-        collapse,
-        soloDirection: group.id === fileSolo?.id ? fileSolo.direction : null,
-        toggleSolo: toggleFileSolo,
       },
     });
   }
   const groupedInputs = new Set(links.filter(({ bundle }) => !bundle).map(({ target }) => target));
-  for (const node of bindingFlowNodes(bindings, null, toggleBindingSolo, kwargs, null, groupedInputs)) {
+  for (const node of bindingFlowNodes(bindings, null, kwargs, groupedInputs)) {
     nodes.push({ ...node, parentNode: bindingParents.get(node.id)!, extent: "parent" });
   }
 
@@ -192,14 +219,15 @@ function overviewToFlow(
   for (const { source, target, count, bundle, details, diffStatus } of links) {
     if (bundle) continue;
     const stroke = diffStatus ? `var(--pfig-diff-${diffStatus})` : EDGE_STROKE_SHARED;
+    const targetHandle = collapsedIds.has(target)
+      ? COLLAPSED_PROVIDER_INPUT
+      : groupIds.has(target) ? "kw-__binding__" : OVERVIEW_GROUP_INPUT;
     edges.push({
       id: `bundle:${JSON.stringify(diffStatus ? [source, target, diffStatus] : [source, target])}`,
       source,
       target,
-      sourceHandle: "out",
-      targetHandle: collapsedIds.has(target)
-        ? COLLAPSED_PROVIDER_INPUT
-        : groupIds.has(target) ? "kw-__binding__" : OVERVIEW_GROUP_INPUT,
+      sourceHandle: outputHandleId(target, targetHandle, "overview", diffStatus),
+      targetHandle,
       markerEnd: { type: MarkerType.ArrowClosed, color: stroke },
       label: String(count),
       ...EDGE_COUNT_STYLE,
@@ -219,29 +247,64 @@ function edgesWithHoverGlow(
   hl: EdgeHoverHighlight,
   hoveredEdgeId: string | null,
   activeFileMembers: ReadonlySet<string> | null,
-  exporting: boolean
+  exporting: boolean,
+  connectorWidth: number,
 ): Edge[] {
   return edges.map((e) => {
+    const style = connectorWidth ? {
+      ...e.style,
+      strokeWidth: connectorWidth,
+      ...(connectorWidth > 2 && e.style?.strokeDasharray === FRESH_EDGE_DASHARRAY
+        ? { strokeDasharray: `2 ${connectorWidth + 4}` } : {}),
+    } : e.style;
     const direct = !exporting && (e.selected || e.id === hoveredEdgeId);
     const connected = activeFileMembers?.has(e.source) || activeFileMembers?.has(e.target);
     if (activeFileMembers && !connected && !direct) {
-      return { ...e, zIndex: 0, className: "pfig-background-edge" };
+      return { ...e, style, zIndex: 0, className: "pfig-background-edge" };
     }
-    const glow = direct || edgeMatchesHighlight(e.source, e.target, e.targetHandle, hl);
+    const glow = direct || edgeMatchesHighlight(e, hl);
     if (glow) {
       return {
         ...e,
         zIndex: direct ? 1500 : 0,
         style: {
-          ...e.style,
+          ...style,
           stroke: String(e.style?.stroke).startsWith("var(--pfig-diff-") ? e.style?.stroke : "rgba(212, 228, 255, 0.78)",
-          strokeWidth: Math.max(Number(e.style?.strokeWidth) || 2, 3.5),
+          strokeWidth: Math.max(Number(style?.strokeWidth) || 2, 3.5),
           filter: EDGE_GLOW_FILTER,
         },
       };
     }
-    return { ...e, zIndex: 0 };
+    return { ...e, style, zIndex: 0 };
   });
+}
+
+function GraphSlider({ label, value, min = 0, max = 100, step = 1, pixels = false, onChange }: {
+  label: string;
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  pixels?: boolean;
+  onChange: (value: number) => void;
+}) {
+  const valueLabel = pixels ? (value === 0 ? "Default" : `${value} px`) : `${value}%`;
+  return (
+    <label className="pfig-graph-slider">
+      {label}
+      <input
+        type="range"
+        aria-label={label}
+        aria-valuetext={valueLabel}
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(event) => onChange(event.currentTarget.valueAsNumber)}
+      />
+      <span aria-hidden="true">{valueLabel}</span>
+    </label>
+  );
 }
 
 function Toolbar({
@@ -255,6 +318,16 @@ function Toolbar({
   onShowValueNodesChange,
   kwargsMode,
   onKwargsModeChange,
+  layout,
+  onLayoutChange,
+  cardOpacity,
+  onCardOpacityChange,
+  cardBorderWidth,
+  onCardBorderWidthChange,
+  connectorWidth,
+  onConnectorWidthChange,
+  spacing,
+  onSpacingChange,
   onExport,
   comparison,
 }: {
@@ -269,6 +342,16 @@ function Toolbar({
   onShowValueNodesChange: (v: boolean) => void;
   kwargsMode: KwargMode;
   onKwargsModeChange: (mode: KwargMode) => void;
+  layout: GraphLayout;
+  onLayoutChange: (layout: GraphLayout) => void;
+  cardOpacity: number;
+  onCardOpacityChange: (opacity: number) => void;
+  cardBorderWidth: number;
+  onCardBorderWidthChange: (width: number) => void;
+  connectorWidth: number;
+  onConnectorWidthChange: (width: number) => void;
+  spacing: GraphSpacing;
+  onSpacingChange: (axis: keyof GraphSpacing, value: number) => void;
   onExport: (format: GraphExportFormat) => void;
 }) {
   return (
@@ -331,6 +414,43 @@ function Toolbar({
           <option value="expanded">Expanded</option>
         </select>
       </label>
+      <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        Layout
+        <select
+          aria-label="Graph layout"
+          value={layout}
+          onChange={(e) => {
+            const value = e.target.value;
+            if (isGraphLayout(value)) onLayoutChange(value);
+          }}
+          style={TOOLBAR_SELECT_STYLE}
+        >
+          <option value="horizontal">Horizontal</option>
+          <option value="compact">Compact horizontal</option>
+          <option value="vertical">Compact vertical</option>
+        </select>
+      </label>
+      <GraphSlider
+        label="Horizontal spacing"
+        value={spacing.horizontal}
+        min={MIN_SPACING}
+        max={MAX_SPACING}
+        step={SPACING_STEP}
+        onChange={(value) => onSpacingChange("horizontal", value)}
+      />
+      <GraphSlider
+        label="Vertical spacing"
+        value={spacing.vertical}
+        min={MIN_SPACING}
+        max={MAX_SPACING}
+        step={SPACING_STEP}
+        onChange={(value) => onSpacingChange("vertical", value)}
+      />
+      <GraphSlider label="Card opacity" value={cardOpacity} onChange={onCardOpacityChange} />
+      <GraphSlider label="Card border thickness" value={cardBorderWidth} max={MAX_CARD_BORDER_WIDTH}
+        pixels onChange={onCardBorderWidthChange} />
+      <GraphSlider label="Connector thickness" value={connectorWidth} max={MAX_CONNECTOR_WIDTH}
+        step={0.5} pixels onChange={onConnectorWidthChange} />
       {reachableUnavailable ? (
         <span style={{ color: "var(--pfig-warn, #c9a227)" }}>no entrypoint — showing all</span>
       ) : null}
@@ -338,6 +458,8 @@ function Toolbar({
         style={{
           marginLeft: "auto",
           display: "flex",
+          flexWrap: "wrap",
+          justifyContent: "flex-end",
           alignItems: "center",
           gap: 8,
         }}
@@ -386,12 +508,6 @@ function FitView({ tick, disabled }: { tick: number; disabled: boolean }) {
   return null;
 }
 
-type GraphWebviewState = {
-  showValueNodes?: boolean;
-  /** Legacy: inverted semantics; migrated once to `showValueNodes`. */
-  foldValueNodes?: boolean;
-};
-
 export function GraphApp() {
   const host = useMemo(() => createGraphHostTransport(), []);
   const [vm, setVm] = useState<GraphViewModel | null>(null);
@@ -405,6 +521,13 @@ export function GraphApp() {
   const [viewChoice, setViewChoice] = useState<GraphView | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set());
   const [kwargsMode, setKwargsMode] = useState<KwargMode>("collapsed");
+  const [layout, setLayout] = useState<GraphLayout>("horizontal");
+  const fitNodeWidths = defaultFitNodeWidths;
+  const [cardOpacity, setCardOpacity] = useState(100);
+  const [cardBorderWidth, setCardBorderWidth] = useState(0);
+  const [connectorWidth, setConnectorWidth] = useState(0);
+  const [spacing, setSpacing] = useState(DEFAULT_GRAPH_SPACING);
+  const [appliedSpacing, setAppliedSpacing] = useState(DEFAULT_GRAPH_SPACING);
   const [kwargOverrides, setKwargOverrides] = useState<ReadonlySet<string>>(() => new Set());
   const kwargs = useMemo<KwargDisplay>(() => ({
     isCollapsed: (n) => canCollapseKwargs(n) && ((kwargsMode === "collapsed") !== kwargOverrides.has(n.id)),
@@ -431,6 +554,18 @@ export function GraphApp() {
   const [revealedValueId, setRevealedValueId] = useState<string | null>(null);
   const navigationLayoutTick = useRef<number | null>(null);
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
+  const handleNodesChange = useCallback((changes: NodeChange[]) => {
+    if (!changes.some(({ type }) => type === "select")) {
+      onNodesChange(changes);
+      return;
+    }
+    setNodes((current) => {
+      const next = applyNodeChanges(changes, current);
+      if (!next.some(isSelectedBindingCard)) return next;
+      // React Flow skips dragging a child of a selected frame, even when the frame is fixed.
+      return next.map((node) => node.type === "sourceGroup" && node.selected ? { ...node, selected: false } : node);
+    });
+  }, [onNodesChange, setNodes]);
   const expandGroup = useCallback((id: string) => {
     viewportRequest.current = { kind: "anchor", id };
     setNodes((prev) => prev.map((node) => {
@@ -443,6 +578,8 @@ export function GraphApp() {
   const [edgeHighlight, setEdgeHighlight] = useState<EdgeHoverHighlight>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
   const [exportingImage, setExportingImage] = useState(false);
+  const [contextMenu, setContextMenu] = useState<GraphMenuAnchor | null>(null);
+  const closeContextMenu = useCallback(() => setContextMenu(null), []);
   const [uiColorMode, setUiColorMode] = useState<GraphExportColorMode>(
     host.defaultColorMode
   );
@@ -463,18 +600,63 @@ export function GraphApp() {
   const vmRef = useRef<GraphViewModel | null>(vm);
   vmRef.current = vm;
   const exportLockRef = useRef(false);
+  const savedOutputPositions = useRef<OutputPortPositions>({});
+  const moveOutputPort = useCallback((nodeId: string, portId: string, position: number | null, commit: boolean) => {
+    if (exportLockRef.current) return;
+    const graph = vmRef.current?.entryFileUri ?? "";
+    const key = outputPortKey(graph, nodeId, portId);
+    const next = { ...savedOutputPositions.current };
+    if (position === null) delete next[key];
+    else next[key] = position;
+    savedOutputPositions.current = next;
+    setNodes((current) => current.map((node) =>
+      node.id === nodeId ? applyOutputPortPositions(node, next, graph) : node
+    ));
+    if (commit) host.setState({ ...host.getState(), outputPortPositions: next });
+  }, [host, setNodes]);
+  const alignDraggedCards = useCallback(() => {
+    setNodes((current) => arrangeOutputPorts(current, edges, savedOutputPositions.current, vmRef.current?.entryFileUri ?? ""));
+  }, [edges, setNodes]);
   const graphMountRef = useRef<HTMLDivElement | null>(null);
   const measureLayerRef = useRef<HTMLDivElement | null>(null);
   const layoutGenerationRef = useRef(0);
   const [layoutProbe, setLayoutProbe] = useState<LayoutProbe | null>(null);
   const [layoutError, setLayoutError] = useState<string | null>(null);
 
+  const alignSelectedCards = useCallback((side: CardAlignment) => {
+    if (exportLockRef.current) return;
+    setNodes((current) => {
+      const positions = cardAlignmentPositions(current, side);
+      if (!positions) return current;
+      const aligned = current.map((node) => {
+        const position = positions.get(node.id);
+        return !position || (position.x === node.position.x && position.y === node.position.y) ? node : { ...node, position };
+      });
+      return arrangeOutputPorts(aligned, edges, savedOutputPositions.current, vmRef.current?.entryFileUri ?? "");
+    });
+  }, [edges, setNodes]);
+
   useLayoutEffect(() => {
     const s = host.getState();
+    savedOutputPositions.current = s?.outputPortPositions ?? {};
     if (typeof s?.showValueNodes === "boolean") {
       setShowValueNodes(s.showValueNodes);
     } else if (typeof s?.foldValueNodes === "boolean") {
       setShowValueNodes(!s.foldValueNodes);
+    }
+    if (isGraphLayout(s?.layout)) setLayout(s.layout);
+    if (typeof s?.cardOpacity === "number" && Number.isFinite(s.cardOpacity)) {
+      setCardOpacity(Math.min(100, Math.max(0, Math.round(s.cardOpacity))));
+    }
+    setCardBorderWidth(strokeWidthSetting(s?.cardBorderWidth, MAX_CARD_BORDER_WIDTH, 1));
+    setConnectorWidth(strokeWidthSetting(s?.connectorWidth, MAX_CONNECTOR_WIDTH, 0.5));
+    if (s?.spacing) {
+      const saved = {
+        horizontal: spacingPercent(s.spacing.horizontal),
+        vertical: spacingPercent(s.spacing.vertical),
+      };
+      setSpacing(saved);
+      setAppliedSpacing(saved);
     }
     if (s && "exactNamespaceGraph" in s) {
       const { exactNamespaceGraph: _removed, ...rest } = s as GraphWebviewState & {
@@ -483,6 +665,12 @@ export function GraphApp() {
       host.setState(rest);
     }
   }, [host]);
+
+  useEffect(() => {
+    if (spacing === appliedSpacing) return;
+    const timer = setTimeout(() => setAppliedSpacing(spacing), 120);
+    return () => clearTimeout(timer);
+  }, [spacing, appliedSpacing]);
 
   const compactProposed = useMemo(() => vm && transformCompactNamespaces(vm, true), [vm]);
   const compactVm = useMemo(() => {
@@ -520,8 +708,8 @@ export function GraphApp() {
   );
   const soloedFileId = overviewGraph !== fullOverview ? fileId : null;
   const layoutScope = useMemo(
-    () => ({ vm, overview, anchorId, soloedFileId, soloDirection }),
-    [vm, overview, anchorId, soloedFileId, soloDirection]
+    () => ({ vm, overview, anchorId, soloedFileId, soloDirection, layout }),
+    [vm, overview, anchorId, soloedFileId, soloDirection, layout]
   );
   const lastLayoutScope = useRef<typeof layoutScope | null>(null);
 
@@ -620,11 +808,59 @@ export function GraphApp() {
     changeSolo({ kind: "file", id, direction }, true);
   }, [changeSolo, expandGroup]);
 
+  const openContextMenu = useCallback((event: ReactMouseEvent, node?: Node) => {
+    if (exportLockRef.current || layoutProbe || !(event.currentTarget instanceof HTMLElement)) return;
+    const current = nodesRef.current;
+    const selectedCards = current.filter(isSelectedBindingCard);
+    const cardUnderSelection = node ? undefined : document.elementsFromPoint(event.clientX, event.clientY)
+      .find((element) => element.matches(".react-flow__node-binding"))?.getAttribute("data-id");
+    const card = node ?? selectedCards.find(({ id }) => id === cardUnderSelection);
+    const items: GraphMenuItem[] = [];
+    let note: string | undefined;
+    if (selectedCards.length >= 2 && (!node || isSelectedBindingCard(node))) {
+      const align = CARD_ALIGNMENTS.map((side) => ({
+        label: `Align ${side}`,
+        disabled: cardAlignmentPositions(current, side) === null,
+        action: () => alignSelectedCards(side),
+      }));
+      items.push(...align);
+      if (align.some(({ disabled }) => disabled)) note = "Unavailable alignments would move cards outside their file frames.";
+    }
+    if (card?.type === "binding") {
+      const binding = card.data as BindingCardData;
+      if (canCollapseKwargs(binding)) items.push({
+        label: binding.kwargsCollapsed ? "Expand arguments" : "Collapse arguments",
+        action: () => kwargs.toggle(card.id),
+      });
+      items.push(...SOLO_ACTIONS.map(({ direction, label }) => ({
+        label,
+        checked: card.id === anchorId && direction === soloDirection,
+        action: () => toggleBindingSolo(card.id, direction),
+      })));
+    } else if (card?.type === "sourceGroup") {
+      const { expanded } = card.data as OverviewCardData;
+      items.push({
+        label: expanded ? "Collapse file" : "Expand file",
+        action: () => expanded ? collapseGroup(card.id) : expandGroup(card.id),
+      });
+      items.push(...SOLO_ACTIONS.map(({ direction, label }) => ({
+        label,
+        checked: card.id === fileSolo?.id && direction === fileSolo.direction,
+        action: () => toggleFileSolo(card.id, direction, expanded),
+      })));
+    }
+    if (!items.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setContextMenu({ x: event.clientX, y: event.clientY, focus: event.currentTarget, items, note });
+  }, [layoutProbe, alignSelectedCards, kwargs, anchorId, soloDirection, toggleBindingSolo, fileSolo, collapseGroup, expandGroup, toggleFileSolo]);
+
   const isSolo = anchorId !== null || soloedFileId !== null;
   useEffect(() => {
     if (!isSolo) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing) return;
+      if (event.target instanceof Element && event.target.closest(".pfig-output-port")) return;
       if (graphMountRef.current?.querySelector(".pfig-node-menu:popover-open")) return;
       event.preventDefault();
       event.stopPropagation();
@@ -656,7 +892,8 @@ export function GraphApp() {
     [overview, exportingImage, nodes]
   );
 
-  const displayNodes = useMemo(() => activeFile ? nodes.map((node) => {
+  const boundedNodes = useMemo(() => overview ? keepSelectedCardsTogether(nodes) : nodes, [nodes, overview]);
+  const displayNodes = useMemo(() => activeFile ? boundedNodes.map((node) => {
     if (node.id === activeFile.id) {
       return {
         ...node,
@@ -665,11 +902,11 @@ export function GraphApp() {
       };
     }
     return activeFile.members.has(node.id) ? { ...node, zIndex: SELECTED_FILE_Z.binding } : node;
-  }) : nodes, [nodes, activeFile]);
+  }) : boundedNodes, [boundedNodes, activeFile]);
 
   const displayEdges = useMemo(
-    () => edgesWithHoverGlow(edges, edgeHighlight, hoveredEdgeId, activeFile?.members ?? null, exportingImage),
-    [edges, edgeHighlight, hoveredEdgeId, activeFile, exportingImage]
+    () => edgesWithHoverGlow(edges, edgeHighlight, hoveredEdgeId, activeFile?.members ?? null, exportingImage, connectorWidth),
+    [edges, edgeHighlight, hoveredEdgeId, activeFile, exportingImage, connectorWidth]
   );
 
   const inspectedEdge = useMemo(() =>
@@ -692,18 +929,24 @@ export function GraphApp() {
     if (!displayVm) {
       return;
     }
+    closeContextMenu();
     const gen = ++layoutGenerationRef.current;
     setLayoutError(null);
     const elements = overviewGraph
-      ? overviewToFlow(displayVm.nodes, overviewGraph, kwargs, expandGroup, collapseGroup, fileSolo, toggleFileSolo, toggleBindingSolo)
+      ? overviewToFlow(displayVm.nodes, overviewGraph, kwargs, expandGroup)
       : {
-        nodes: bindingFlowNodes(displayVm.nodes, anchorId, toggleBindingSolo, kwargs, soloDirection),
+        nodes: bindingFlowNodes(displayVm.nodes, anchorId, kwargs),
         edges: bindingFlowEdges(displayVm.nodes, bundleBindingEdges(displayVm.edges), kwargs.isCollapsed),
       };
     const hiddenFileParents = overviewGraph ? null
       : new Map(displayVm.nodes.map((node) => [node.id, overviewGroupId(node)]));
-    setLayoutProbe({ ...elements, gen, hiddenFileParents });
-  }, [displayVm, anchorId, overviewGraph, kwargs, expandGroup, collapseGroup, fileSolo, soloDirection, toggleFileSolo, toggleBindingSolo]);
+    const vertical = layout === "vertical";
+    const routed = prepareOutputPorts(elements.nodes, elements.edges, vertical);
+    const probeNodes = fitNodeWidths || vertical
+      ? routed.nodes.map((node) => ({ ...node, data: { ...node.data, fitWidth: fitNodeWidths, vertical } }))
+      : routed.nodes;
+    setLayoutProbe({ nodes: probeNodes, edges: routed.edges, gen, hiddenFileParents, spacing: appliedSpacing });
+  }, [displayVm, anchorId, overviewGraph, kwargs, expandGroup, layout, appliedSpacing, fitNodeWidths, closeContextMenu]);
 
   useEffect(() => {
     if (!layoutProbe) {
@@ -718,41 +961,52 @@ export function GraphApp() {
         return;
       }
 
-      let measured = measureBindingCardHeightsFromMeasureLayer(measureLayerRef.current);
+      const measurePorts = layout !== "vertical";
+      let measured = measureGraphCards(measureLayerRef.current, measurePorts);
       if (measured.size === 0 && baseNodes.length > 0) {
         await waitNextPaint();
         if (cancelled || gen !== layoutGenerationRef.current) {
           return;
         }
-        measured = measureBindingCardHeightsFromMeasureLayer(measureLayerRef.current);
+        measured = measureGraphCards(measureLayerRef.current, measurePorts);
       }
       if (cancelled || gen !== layoutGenerationRef.current) {
         return;
       }
 
       // Compact stubs share a height; cards with inline deltas keep their measured height.
-      const isCompactStub = (node: Node<BindingCardData>) => node.type === "binding" &&
-        node.data.kwargsCollapsed && node.data.diff?.status !== "modified";
+      const isCompactStub = (node: Node<BindingCardData>) => layout !== "compact" && !fitNodeWidths && node.type === "binding" &&
+        node.data.kwargsCollapsed && node.data.diff?.status !== "modified" &&
+        outputPortMinHeight(node.data.outputPorts?.length ?? 0) <= COLLAPSED_PROVIDER_HEIGHT;
       const collapsedHeight = baseNodes.reduce((height, node) =>
-        isCompactStub(node) ? Math.max(height, measured.get(node.id) ?? node.data.estimatedHeight) : height, 0
+        isCompactStub(node) ? Math.max(height, measured.get(node.id)?.height ?? node.data.estimatedHeight) : height, 0
       );
       const merged = baseNodes.map((node) => {
+        const size = measured.get(node.id);
+        // Single-line labels can make a binding wider than the default card width.
+        const estimatedWidth = size && (fitNodeWidths || node.type === "binding") ? size.width : node.data.estimatedWidth;
         if (isCompactStub(node)) {
-          return { ...node, data: { ...node.data, estimatedHeight: collapsedHeight, collapsedHeight } };
+          const portOffset = (collapsedHeight - (size?.height ?? node.data.estimatedHeight)) / 2;
+          return { ...node, data: {
+            ...node.data, estimatedWidth, estimatedHeight: collapsedHeight, collapsedHeight,
+            layoutPortYs: size?.portYs && new Map([...size.portYs].map(([handle, y]) => [handle, y + portOffset])),
+          } };
         }
-        const h = measured.get(node.id);
-        const fallback =
-          (node.data as { estimatedHeight?: number }).estimatedHeight ?? 120;
         return {
           ...node,
-          data: { ...node.data, estimatedHeight: h ?? fallback },
+          data: {
+            ...node.data,
+            estimatedWidth,
+            estimatedHeight: size?.height ?? node.data.estimatedHeight,
+            layoutPortYs: size?.portYs,
+          },
         };
       });
 
-      const { hiddenFileParents } = layoutProbe;
+      const { hiddenFileParents, spacing: graphSpacing } = layoutProbe;
       const laid = hiddenFileParents
-        ? await layoutBindingsOnly(merged, le, hiddenFileParents)
-        : await layoutOverview(merged, le);
+        ? await layoutBindingsOnly(merged, le, hiddenFileParents, fitNodeWidths, layout, graphSpacing)
+        : await layoutOverview(merged, le, fitNodeWidths, layout, graphSpacing);
       if (cancelled || gen !== layoutGenerationRef.current) {
         return;
       }
@@ -767,11 +1021,15 @@ export function GraphApp() {
         if (anchored !== viewport) void setViewport(anchored);
       }
 
+      const graph = vmRef.current?.entryFileUri ?? "";
+      const positioned = arrangeOutputPorts(laid, le, savedOutputPositions.current, graph);
       setNodes((current) => {
         const selected = new Set(current.filter((node) => node.selected).map((node) => node.id));
-        return laid.map((node) =>
-          selected.has(node.id) && node.selectable !== false ? { ...node, selected: true } : node
-        );
+        return positioned.map((node) => node.type === "binding" ? {
+          ...node,
+          data: { ...node.data, moveOutputPort },
+          selected: selected.has(node.id),
+        } : selected.has(node.id) && node.selectable !== false ? { ...node, selected: true } : node);
       });
       setEdges(le);
       setLayoutProbe((p) => (p !== null && p.gen === gen ? null : p));
@@ -787,7 +1045,7 @@ export function GraphApp() {
     return () => {
       cancelled = true;
     };
-  }, [host, layoutProbe, layoutScope, getViewport, setViewport, setEdges, setNodes]);
+  }, [host, layout, layoutProbe, layoutScope, fitNodeWidths, getViewport, setViewport, setEdges, setNodes, moveOutputPort]);
 
   useEffect(() => {
     const dispose = host.onMessage((msg) => {
@@ -851,10 +1109,17 @@ export function GraphApp() {
   const singleNodeClick = useNodeSingleClick();
   const onNodeClick = useCallback(
     (event: React.MouseEvent, node: Node) => {
-      if (node.type !== "binding" || !compactVm) return;
-      const reference = event.target instanceof Element
-        ? event.target.closest<HTMLElement>("[data-graph-target]")?.dataset.graphTarget
-        : undefined;
+      if (node.type !== "binding" || !compactVm || event.shiftKey || event.ctrlKey || event.metaKey) return;
+      const element = event.target instanceof Element ? event.target : null;
+      if (element?.closest(".react-flow__handle, .pfig-diff-action")) return;
+      const reference = element?.closest<HTMLElement>("[data-graph-target]")?.dataset.graphTarget;
+      if (!reference && node.data.kwargsCollapsed) {
+        const expand = Boolean(element?.closest(".pfig-provider-expand"));
+        singleNodeClick(event, () => {
+          if (expand || nodesRef.current.filter(isSelectedBindingCard).length < 2) kwargs.toggle(node.id);
+        });
+        return;
+      }
       const targetId = reference ?? node.id;
       const target = findNavigationNode(compactVm.nodes, targetId);
       if (!target) return;
@@ -863,7 +1128,9 @@ export function GraphApp() {
         if (definition) {
           const reveal = () => host.reveal(definition.uri, definition.range);
           if (reference) reveal();
-          else singleNodeClick(event, reveal);
+          else singleNodeClick(event, () => {
+            if (nodesRef.current.filter(isSelectedBindingCard).length < 2) reveal();
+          });
         }
         return;
       }
@@ -884,13 +1151,13 @@ export function GraphApp() {
       }
       setNavigationTarget({ id: target.id });
     },
-    [host, compactVm, overview, anchorId, displayVm, soloedFileId, overviewGraph, changeSolo, baseView, foldedVm, singleNodeClick]
+    [host, compactVm, overview, anchorId, displayVm, soloedFileId, overviewGraph, changeSolo, baseView, foldedVm, singleNodeClick, kwargs]
   );
 
   const onNodeDoubleClick = useCallback((event: ReactMouseEvent, node: Node) => {
     if (node.type !== "binding" && node.type !== "sourceGroup") return;
     if (event.target instanceof Element &&
-      event.target.closest(".pfig-node-toolbar, [data-graph-target], .react-flow__handle, .pfig-diff-action")) return;
+      event.target.closest("[data-graph-target], .react-flow__handle, .pfig-diff-action")) return;
     viewportRequest.current = null;
     setNavigationTarget({ id: node.id, fill: true });
   }, []);
@@ -976,8 +1243,17 @@ export function GraphApp() {
 
   return (
     <div
-      className={`pfig-graph-root pfig-graph-root--${effectiveColorMode}`}
-      style={{ display: "flex", flexDirection: "column", height: "100vh", width: "100%" }}
+      className={`pfig-graph-root pfig-graph-root--${effectiveColorMode}${fitNodeWidths ? " pfig-fit-node-widths" : ""}`}
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        height: "100vh",
+        width: "100%",
+        "--pfig-card-opacity": cardOpacity / 100,
+        "--pfig-card-border-width": cardBorderWidth ? `${cardBorderWidth}px` : undefined,
+        "--pfig-card-structural-border": cardBorderWidth ? "transparent" : undefined,
+        "--pfig-connector-width": connectorWidth ? `${connectorWidth}px` : undefined,
+      } as CSSProperties}
     >
       <Toolbar
         comparison={vm?.diff ? <GraphDiffControls diff={vm.diff} visible={visibleRemoved}
@@ -996,6 +1272,38 @@ export function GraphApp() {
         onKwargsModeChange={(mode) => {
           setKwargsMode(mode);
           setKwargOverrides(new Set());
+        }}
+        layout={layout}
+        onLayoutChange={(next) => {
+          if (exportLockRef.current) return;
+          viewportRequest.current = { kind: "fit" };
+          setLayout(next);
+          host.setState({ ...host.getState(), layout: next });
+        }}
+        cardOpacity={cardOpacity}
+        onCardOpacityChange={(next) => {
+          if (exportLockRef.current) return;
+          setCardOpacity(next);
+          host.setState({ ...host.getState(), cardOpacity: next });
+        }}
+        cardBorderWidth={cardBorderWidth}
+        onCardBorderWidthChange={(next) => {
+          if (exportLockRef.current) return;
+          setCardBorderWidth(next);
+          host.setState({ ...host.getState(), cardBorderWidth: next });
+        }}
+        connectorWidth={connectorWidth}
+        onConnectorWidthChange={(next) => {
+          if (exportLockRef.current) return;
+          setConnectorWidth(next);
+          host.setState({ ...host.getState(), connectorWidth: next });
+        }}
+        spacing={spacing}
+        onSpacingChange={(axis, value) => {
+          if (exportLockRef.current) return;
+          const next = { ...spacing, [axis]: value };
+          setSpacing(next);
+          host.setState({ ...host.getState(), spacing: next });
         }}
         onExport={onExport}
       />
@@ -1093,8 +1401,8 @@ export function GraphApp() {
               {layoutProbe.nodes.map((node) => (
                 <div key={node.id} {...{ [PFIG_MEASURE_ID_ATTR]: node.id }}>
                   {node.type === "sourceGroup"
-                    ? <OverviewGroupNode data={node.data as OverviewCardData} />
-                    : <BindingNode data={node.data as BindingCardData} />}
+                    ? <OverviewGroupNode data={node.data as OverviewCardData} measureWidth={fitNodeWidths} />
+                    : <BindingNode data={node.data as BindingCardData} measureWidth={fitNodeWidths} />}
                 </div>
               ))}
             </div>
@@ -1104,11 +1412,17 @@ export function GraphApp() {
             edges={displayEdges}
             elevateNodesOnSelect={!overview}
             nodesDraggable={!exportingImage}
+            nodeDragThreshold={3}
+            multiSelectionKeyCode={CARD_SELECTION_KEYS}
             deleteKeyCode={null}
-            onNodesChange={onNodesChange}
+            onNodesChange={handleNodesChange}
             onEdgesChange={onEdgesChange}
             onNodeClick={onNodeClick}
+            onNodeContextMenu={openContextMenu}
+            onSelectionContextMenu={(event) => openContextMenu(event)}
             onNodeDoubleClick={onNodeDoubleClick}
+            onNodeDragStop={alignDraggedCards}
+            onSelectionDragStop={alignDraggedCards}
             zoomOnDoubleClick={false}
             onPaneClick={clearEdgeHighlights}
             nodeTypes={nodeTypes}
@@ -1148,6 +1462,9 @@ export function GraphApp() {
               overview={overview}
             />
           </ReactFlow>
+          {contextMenu && !exportingImage ? (
+            <GraphContextMenu anchor={contextMenu} onClose={closeContextMenu} />
+          ) : null}
         </GraphHighlightContext.Provider>
         </GraphDiffActions.Provider>
       </div>
