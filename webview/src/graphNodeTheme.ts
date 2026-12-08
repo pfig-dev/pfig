@@ -103,6 +103,7 @@ const EDGE_STROKE_ALPHA = 0.55;
 /** Edge stroke colors (shared vs fresh); keep in sync with legend. */
 export const EDGE_STROKE_SHARED = `rgba(107, 158, 255, ${EDGE_STROKE_ALPHA})`;
 export const EDGE_STROKE_FRESH = `rgba(94, 224, 212, ${EDGE_STROKE_ALPHA})`;
+export const FRESH_EDGE_DASHARRAY = "2 6";
 
 /** Legend copy + swatches (single source for UI). */
 export const GRAPH_LEGEND = {

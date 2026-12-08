@@ -2,9 +2,10 @@ import { MarkerType, type Edge } from "reactflow";
 
 import { COLLAPSED_PROVIDER_INPUT } from "./graphBindingConstants";
 import { describeBindingEdge, type BindingEdgeBundle, type BindingEdgeDetails } from "./graphEdgeBundles";
-import { EDGE_STROKE_FRESH, EDGE_STROKE_SHARED } from "./graphNodeTheme";
+import { EDGE_STROKE_FRESH, EDGE_STROKE_SHARED, FRESH_EDGE_DASHARRAY } from "./graphNodeTheme";
 import { FRESH_BASE_PORT, type GraphNodeVM } from "./types";
 import { changedArgumentPorts } from "./graphPlanDiff";
+import { outputHandleId } from "./graphOutputPorts";
 
 export const EDGE_COUNT_STYLE = {
   labelStyle: { fill: "var(--pfig-fg)", fontSize: 11 },
@@ -45,7 +46,9 @@ export function bindingFlowEdges(
       id: edge.id,
       source,
       target: edge.target,
-      sourceHandle: "out",
+      sourceHandle: outputHandleId(
+        edge.target, targetHandle, targetHandle === COLLAPSED_PROVIDER_INPUT ? null : edge.refKind, edge.diffStatus,
+      ),
       targetHandle,
       ariaLabel: details.map((d) => `${d.wiring}: ${d.summary}`).join("; "),
       data: details,
@@ -57,7 +60,7 @@ export function bindingFlowEdges(
         stroke,
         strokeWidth: 2,
         ...(edge.diffStatus === "removed" ? { strokeDasharray: "6 4" } :
-          isFresh ? { strokeDasharray: "2 6", strokeLinecap: "round" as const } : {}),
+          isFresh ? { strokeDasharray: FRESH_EDGE_DASHARRAY, strokeLinecap: "round" as const } : {}),
       },
     };
   });

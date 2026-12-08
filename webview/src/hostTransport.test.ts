@@ -37,6 +37,25 @@ describe("createGraphHostTransport", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    [{ type: "exportPngResult", base64: "abc" }, "pfig-graph.png", "data:image/png;base64,abc"],
+    [{ type: "exportSvgResult", dataUrl: "data:image/svg+xml,%3Csvg%2F%3E" }, "pfig-graph.svg",
+      "data:image/svg+xml,%3Csvg%2F%3E"],
+  ])("downloads an export with the matching file extension", (message, filename, href) => {
+    const anchor = { click: vi.fn(), remove: vi.fn() };
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("document", {
+      createElement: vi.fn(() => anchor),
+      body: { appendChild: vi.fn() },
+    });
+
+    createGraphHostTransport().postMessage(message);
+
+    expect(anchor).toMatchObject({ download: filename, href });
+    expect(anchor.click).toHaveBeenCalledOnce();
+    expect(anchor.remove).toHaveBeenCalledOnce();
+  });
+
   it("passes range start to browser reveal endpoint", async () => {
     const fetch = vi.fn()
       .mockResolvedValueOnce({ json: async () => ({ supportsSourceReveal: true }) })

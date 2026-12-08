@@ -1,24 +1,17 @@
-/**
- * Read actual rendered heights of graph cards for ELK (estimates often drift on wrapped text).
- */
-
-function cardHeightFromWrapper(wrap: Element): number {
-  const card = wrap.querySelector(".binding-node");
-  const el = (card ?? wrap) as HTMLElement;
-  const h = el.offsetHeight;
-  return h > 0 ? Math.round(h) : 0;
-}
-
 /** Attribute on a wrapper around each card in the off-screen measure layer in GraphApp. */
 export const PFIG_MEASURE_ID_ATTR = "data-pfig-measure-id";
 
-/**
- * Heights from the hidden measure layer: direct `[data-pfig-measure-id]` wrappers around `BindingNode`.
- */
-export function measureBindingCardHeightsFromMeasureLayer(
-  container: Element | null
-): Map<string, number> {
-  const out = new Map<string, number>();
+type CardMeasurement = {
+  width: number;
+  height: number;
+  portYs?: ReadonlyMap<string, number>;
+};
+
+/** Round up so applying the measured width cannot cause an extra line wrap. */
+export function measureGraphCards(
+  container: Element | null, measurePorts = false,
+): Map<string, CardMeasurement> {
+  const out = new Map<string, CardMeasurement>();
   if (!container) {
     return out;
   }
@@ -27,9 +20,20 @@ export function measureBindingCardHeightsFromMeasureLayer(
     if (!id) {
       continue;
     }
-    const h = cardHeightFromWrapper(wrap);
-    if (h > 0) {
-      out.set(id, h);
+    const card = wrap.firstElementChild ?? wrap;
+    const { width, height, top } = card.getBoundingClientRect();
+    if (width > 0 && height > 0) {
+      const size: CardMeasurement = { width: Math.ceil(width), height: Math.ceil(height) };
+      if (measurePorts) {
+        const portYs = new Map<string, number>();
+        for (const handle of card.querySelectorAll<HTMLElement>(".react-flow__handle[data-handleid]")) {
+          const { height, top: handleTop } = handle.getBoundingClientRect();
+          const portId = handle.dataset.handleid;
+          if (portId && height > 0) portYs.set(portId, handleTop - top + height / 2);
+        }
+        size.portYs = portYs;
+      }
+      out.set(id, size);
     }
   }
   return out;

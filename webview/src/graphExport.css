@@ -1,5 +1,33 @@
-/* Used while capturing PNG: keep pane/renderer transparent for PDF-friendly export */
+/* Keep the canvas transparent during image export. */
 .pfig-graph-exporting .react-flow__renderer,
 .pfig-graph-exporting .react-flow__pane {
   background: transparent !important;
+}
+
+.pfig-graph-exporting .react-flow__node-binding.selected > .binding-node {
+  outline: none;
+}
+
+.pfig-export-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  width: max-content;
+  padding: 4px 6px;
+  border: 1px solid var(--pfig-border);
+  border-radius: 4px;
+  color: var(--pfig-fg);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.pfig-export-legend-item {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }

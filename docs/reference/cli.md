@@ -94,6 +94,15 @@ To inspect literal values as separate cards, change **Values**
 from **Compact** to **Separate cards**. List and tuple cards show the item
 count and a numbered preview, including arguments for fresh calls.
 
+**Export SVG (browser only)** embeds HTML and may appear blank in vector
+editors such as Inkscape. Use **Export PNG** for a broadly supported image.
+
+Use **Save layout** and **Load layout** to restore card positions and view
+settings for the same graph in the original checkout. Layout files are not
+portable between checkout paths: file groups use absolute paths, so expanded
+groups, frame positions, and some custom port positions may not be restored
+elsewhere. Exit Solo before saving.
+
 `pfig view` accepts the same graph-relevant inputs as validation and execution,
 including `--profile`, `--set`, `--strict`, and
 `--allow-missing-externals`. `--strict` treats warnings as errors;

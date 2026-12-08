@@ -5,6 +5,51 @@
   background: var(--pfig-body-bg);
 }
 
+.pfig-graph-slider {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.pfig-graph-slider input {
+  width: 84px;
+  accent-color: var(--pfig-kw-link);
+}
+
+.pfig-graph-slider span {
+  min-width: 4ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+:is(.binding-node, .pfig-overview-summary, .pfig-overview-header, .pfig-overview-card--expanded) {
+  position: relative;
+  isolation: isolate;
+}
+
+:is(.binding-node, .pfig-overview-summary, .pfig-overview-header, .pfig-overview-card--expanded)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--pfig-card-fill);
+  opacity: var(--pfig-card-opacity, 1);
+  pointer-events: none;
+}
+
+/* Paint the adjustable outline without changing card dimensions or port locations. */
+.pfig-card-border {
+  position: absolute;
+  inset: var(--pfig-card-border-inset, -1px);
+  z-index: -1;
+  border: var(--pfig-card-border-width, 0px) var(--pfig-card-border-style, solid)
+    var(--pfig-card-border-color, var(--overview-border));
+  border-radius: inherit;
+  pointer-events: none;
+}
+
 .pfig-graph-root--dark {
   --pfig-fg: #ccc;
   --pfig-muted: #888;
@@ -116,7 +161,6 @@
 
 .pfig-historical-argument > .pfig-kwarg-name {
   color: var(--pfig-diff-removed);
-  flex: 0 0 40%;
 }
 
 .pfig-diff-field-name { color: var(--pfig-diff-modified); font-weight: 600; }
@@ -232,7 +276,13 @@
   position: relative;
   --overview-fill: var(--pfig-bar);
   --overview-border: var(--pfig-border);
+  --overview-summary-border-width: 1px;
   box-sizing: border-box;
+}
+
+.pfig-overview-card > .react-flow__handle-left {
+  left: calc(var(--overview-summary-border-width) / 2);
+  transform: translate(-50%, -50%);
 }
 
 .pfig-folder-accent {
@@ -244,7 +294,11 @@
   --overview-border: var(--folder-stripe);
 }
 
-.pfig-folder-accent :is(.pfig-overview-summary, .pfig-overview-header),
+.pfig-folder-accent :is(.pfig-overview-summary, .pfig-overview-header) {
+  --pfig-card-fill:
+    linear-gradient(var(--folder-stripe), var(--folder-stripe)) top / 100% 7px no-repeat var(--overview-fill);
+}
+
 .pfig-folder-swatch {
   background-color: var(--overview-fill);
   background-image: linear-gradient(var(--folder-stripe), var(--folder-stripe));
@@ -271,31 +325,35 @@
   width: 100%;
   padding: 9px 12px;
   color: var(--pfig-fg);
-  background: var(--overview-fill);
+  --pfig-card-fill: var(--overview-fill);
 }
 
 .pfig-overview-summary {
   height: 100%;
   align-content: center;
-  border: 1px solid var(--overview-border);
+  border: var(--overview-summary-border-width) solid var(--pfig-card-structural-border, var(--overview-border));
   border-radius: 6px;
   cursor: pointer;
 }
 
-.pfig-overview-summary:hover { border-color: var(--folder-stripe, var(--pfig-kw-link)); }
+.pfig-overview-summary:hover {
+  --pfig-card-border-color: var(--folder-stripe, var(--pfig-kw-link));
+  border-color: var(--pfig-card-structural-border, var(--pfig-card-border-color));
+}
 
 .pfig-overview-card--expanded {
-  border: 1px solid var(--overview-border);
+  border: 1px solid var(--pfig-card-structural-border, var(--overview-border));
   border-radius: 8px;
-  background: color-mix(in srgb, var(--overview-fill) 30%, transparent);
+  --pfig-card-fill: color-mix(in srgb, var(--overview-fill) 30%, transparent);
 }
 
 .pfig-background-edge { opacity: 0.25; }
 
 .pfig-active-file .pfig-overview-card--expanded {
-  border-color: var(--folder-stripe, var(--pfig-kw-link));
+  --pfig-card-border-color: var(--folder-stripe, var(--pfig-kw-link));
+  border-color: var(--pfig-card-structural-border, var(--pfig-card-border-color));
   box-shadow: 0 0 0 1px var(--overview-border);
-  background: color-mix(in srgb, var(--overview-fill) 45%, transparent);
+  --pfig-card-fill: color-mix(in srgb, var(--overview-fill) 45%, transparent);
 }
 
 .pfig-overview-header {
@@ -303,18 +361,15 @@
   border-bottom: 1px solid var(--overview-border);
 }
 
-.pfig-node-toolbar {
-  display: flex;
-  flex: none;
-  gap: 4px;
-}
-
 .pfig-node-menu {
   position: fixed;
   inset: auto;
   margin: 0;
+  box-sizing: border-box;
   min-width: 148px;
   max-width: calc(100vw - 12px);
+  max-height: calc(100vh - 12px);
+  overflow-y: auto;
   padding: 4px;
   border: 1px solid var(--pfig-border);
   border-radius: 6px;
@@ -345,26 +400,21 @@
   background: var(--pfig-entry-file-bg);
 }
 
-.pfig-overview-icon {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 20px;
-  padding: 0;
-  color: var(--pfig-fg);
-  border: 1px solid var(--overview-border);
-  border-radius: 4px;
-  background: var(--pfig-body-bg);
-  font-size: 17px;
-  cursor: pointer;
+.pfig-node-menu button:disabled {
+  color: var(--pfig-muted);
+  opacity: 0.55;
+  cursor: default;
+  background: transparent;
 }
 
-.pfig-overview-icon:hover,
-.pfig-overview-icon[data-solo-active],
-.pfig-overview-icon[aria-expanded="true"] { border-color: var(--pfig-kw-link); }
+.pfig-node-menu-note {
+  padding: 4px 8px 6px;
+  color: var(--pfig-muted);
+}
 
-.pfig-overview-icon[data-solo-active] {
-  background: var(--pfig-entry-file-bg);
+.react-flow__node-binding.selected > .binding-node {
+  outline: 2px solid var(--pfig-kw-link);
+  outline-offset: 2px;
 }
 
 .pfig-overview-directory,
@@ -409,41 +459,64 @@
   line-height: 20px;
 }
 
-.pfig-binding-title > :first-child {
+.pfig-binding-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  line-height: 20px;
+  margin-bottom: 4px;
+}
+
+.pfig-binding-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 5px;
   min-width: 0;
+}
+
+.pfig-binding-heading > :first-child {
+  min-width: 0;
+  max-width: 100%;
   overflow-wrap: anywhere;
 }
 
-.binding-node .pfig-overview-icon {
-  border-color: var(--pfig-border);
+.pfig-definition-filename {
+  flex: none;
+  margin-left: auto;
+  color: var(--pfig-muted);
+  font-size: 10px;
+  line-height: 14px;
+  text-align: right;
+  white-space: nowrap;
 }
 
-.binding-node .pfig-overview-icon:hover,
-.binding-node .pfig-overview-icon[data-solo-active],
-.binding-node .pfig-overview-icon[aria-expanded="true"] {
-  border-color: var(--pfig-kw-link);
+.pfig-definition-filename[data-override] { color: var(--pfig-kw-label); }
+
+.pfig-binding-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 4px;
 }
 
-.pfig-kwargs-toggle {
-  width: 22px;
-  padding: 0;
-  height: 20px;
-  border: 1px solid var(--pfig-border);
+.pfig-binding-badges > span {
+  padding: 1px 6px;
   border-radius: 4px;
-  color: var(--pfig-fg);
-  background: var(--pfig-body-bg);
-  cursor: pointer;
+  background: var(--pfig-badge-bg);
+  color: var(--pfig-badge-fg);
+  font-size: 10px;
 }
-
-.pfig-kwargs-toggle:hover { border-color: var(--pfig-kw-link); }
 
 .pfig-provider-collapsed {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(min-content, 1fr);
   grid-template-rows: auto 16px 14px;
   align-content: center;
   cursor: pointer;
 }
+
+.pfig-provider-collapsed .pfig-binding-title { margin-bottom: 0; }
 
 .pfig-provider-collapsed:hover {
   outline: 1px solid var(--pfig-kw-link);
@@ -468,7 +541,8 @@
   cursor: pointer;
 }
 
-.pfig-provider-callable {
+.pfig-provider-callable,
+.pfig-outgoing-path {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -477,15 +551,26 @@
 
 .pfig-provider-callable { font-family: monospace; }
 
-.pfig-wrap-preview,
-.pfig-kwarg-name {
+.pfig-outgoing-path-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.pfig-outgoing-path {
+  font: 10px/16px monospace;
+  color: var(--pfig-muted);
+}
+
+.pfig-wrap-preview {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
 .pfig-kwarg-name {
-  max-width: 62%;
+  flex: none;
   font-family: monospace;
+  white-space: nowrap;
 }
 
 .pfig-kwarg-value {
@@ -517,11 +602,49 @@
 .pfig-collapsed-input-row .pfig-provider-callable { line-height: 16px; }
 .pfig-hidden-kwargs { color: var(--pfig-faint); font-size: 10px; line-height: 14px; }
 
+.pfig-fit-node-widths :is(.binding-node, .pfig-overview-card) {
+  overflow-wrap: anywhere;
+}
+
+.pfig-fit-node-widths .pfig-provider-collapsed {
+  grid-template-rows: none;
+}
+
+.pfig-fit-node-widths :is(
+  .pfig-provider-callable, .pfig-outgoing-path,
+  .pfig-kwarg-value, .pfig-kwarg-expression, .pfig-kwarg-result,
+  .pfig-overview-directory, .pfig-overview-name, .pfig-overview-count,
+  .pfig-value-preview, .pfig-diff-values
+) {
+  overflow: visible;
+  white-space: pre-wrap;
+}
+
+.pfig-fit-node-widths .pfig-kwarg-preview { display: block; }
+
 .binding-node .pfig-group-link-handle {
   top: auto;
   bottom: 6px;
   transform: translateX(-50%);
   background: var(--pfig-kw-link);
+}
+
+.binding-node .pfig-output-port {
+  z-index: 1;
+  pointer-events: auto;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.pfig-output-port::before {
+  content: "";
+  position: absolute;
+  inset: -2px -4px;
+}
+
+.pfig-output-port:focus-visible {
+  outline: 2px solid var(--pfig-kw-link);
+  outline-offset: 1px;
 }
 
 .pfig-edge-reference-details {
@@ -572,9 +695,3 @@
 .pfig-value-reference { color: var(--pfig-kw-link); cursor: pointer; }
 .pfig-value-call-argument { padding-left: 8px; }
 .pfig-value-call-argument span { color: var(--pfig-kw-label); }
-
-.pfig-override-source {
-  margin: 0 0 5px;
-  font-size: 10px;
-  color: var(--pfig-kw-label);
-}
