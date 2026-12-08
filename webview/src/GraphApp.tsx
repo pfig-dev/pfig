@@ -502,8 +502,9 @@ function Toolbar({
         <button type="button" onClick={() => onExport("png")}>
           Export PNG
         </button>
-        <button type="button" onClick={() => onExport("svg")}>
-          Export SVG
+        <button type="button" onClick={() => onExport("svg")}
+          title="Open in a browser. This SVG may appear blank in vector editors such as Inkscape.">
+          Export SVG (browser only)
         </button>
         <button type="button" disabled={!layoutReady || isSolo} onClick={onSaveLayout}
           title={isSolo ? "Exit Solo to save the layout." : undefined}>Save layout</button>
