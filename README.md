@@ -51,7 +51,7 @@ pfig configs are **trusted inputs**, not a sandboxed data format. Running `pfig 
 | `@provider.attr[.attr...]` | Attribute or bound method |
 | `include "./file.pfig" as alias` | Include with namespace |
 | `override alias/name = value` | Override included binding |
-| `external name` | Runtime environment parameter |
+| `external name` or `external a, b` | Declare runtime inputs |
 | `__entrypoint__` | What to execute |
 
 ## Key Features
@@ -102,7 +102,8 @@ language server. Use `--mode all` to show every binding instead of only bindings
 reachable from `__entrypoint__`. In standalone CLI views, clicking a reference
 zooms to its graph node, opening its file in Overview and revealing the binding
 if it was folded. Editor-integrated views use source navigation: VS Code's
-webview or a Neovim `--reveal-url` callback.
+webview or a Neovim `--reveal-url` callback. See the [graph viewer reference](https://pfig.dev/reference/cli/#view)
+for layout controls, Solo views, and saving or exporting a graph.
 
 The editable frontend source lives in `webview/`. The packaged runtime serves
 the built files from `pfig/vis/assets/`, so frontend changes should be rebuilt

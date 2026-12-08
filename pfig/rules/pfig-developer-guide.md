@@ -35,17 +35,18 @@ __entrypoint__ = @trainer.fit
 | `@provider.attr[.attr...]` | Attribute or bound method, any depth |
 | `include "./file.pfig" as alias` | Include with namespace; reference as `@alias/symbol` |
 | `override alias/name = value` | Replace included binding (explicit only) |
-| `external name` | Runtime knob — must be set via `--set` or profile |
+| `external name` or `external a, b` | Runtime inputs; supply required values via `--set`, profiles, or Python `externals` |
 | `__entrypoint__` | Callable for `pfig run` |
 
 **Critical:** `@` only for pfig bindings, never for Python symbols.
 ```pfig
-# ✅ Correct
-optimizer = torch.optim.Adam(params=helpers.get_params(@model), lr=@lr)
-
-# ❌ Wrong - no `@` for python symbols, no instance method calls on providers
-optimizer = @torch.optim.Adam(params=@model.parameters(), lr=@lr)
+params = helpers.get_params(model=@model)
+optimizer = torch.optim.Adam(params=@params, lr=@lr)
 ```
+
+Define `get_params` as a Python helper that accepts `model` by keyword and
+returns `model.parameters()`. Do not write `@torch.optim.Adam` or
+`@model.parameters()`.
 
 ## Limitations
 
@@ -111,9 +112,10 @@ until the DSL supports positional arguments.
 
 ### 8. Snapshots
 
-For CLI runs, use `__snapshot__ = @output_dir` with a string external, or
-`--snapshot ./snapshots/experiment`. Python `run()` also supports computed directive
-expressions such as `"./snapshots/" + @experiment`. Validate before run; keep Git clean.
+Both `pfig run` and Python `run()` support a string destination, including a reference
+such as `__snapshot__ = @output_dir` or an expression such as
+`__snapshot__ = "./snapshots/" + @experiment`. Use `--snapshot ./snapshots/experiment`
+to override the directive on the CLI. Validate before running; keep Git clean.
 
 ## Common Mistakes
 

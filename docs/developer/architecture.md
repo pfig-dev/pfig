@@ -24,7 +24,7 @@ ProviderRefExpr        # @name
 ProviderMethodRefExpr  # @name.attr[.attr...]
 CallExpr               # @name() or function(kwargs)
 IncludeStmt       # include "file" as alias
-ExternalStmt      # external name
+ExternalStmt      # external path[, path ...] on one line
 OverrideStmt      # override path = value
 
 # Execution Engine (execution.py)
@@ -35,6 +35,10 @@ FreshProviderCall # @name() (fresh instance call)
 ASTCompiler       # Compiles AST to executable form
 Materializer      # Converts specs to live Python objects
 ```
+
+A grouped `external` declaration is one `ExternalStmt`. Its `paths` property
+returns each declared path in source order; `PFigFile.externals()` returns one
+declaration per path for consumers that do not need to preserve grouping.
 
 ## Core Components
 
