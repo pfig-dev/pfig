@@ -96,12 +96,12 @@ index = index_from_ast(ast, filename, source_text, uri=None)
 | Field | Type | Description |
 |-------|------|-------------|
 | `binding_defs` | `dict[str, BindingDef]` | `name = expr` bindings |
-| `external_defs` | `dict[str, BindingDef]` | `external name` definitions |
+| `external_defs` | `dict[str, BindingDef]` | One definition and source range per declared external path, even in grouped statements |
 | `refs` | `list[RefInfo]` | `@provider` and dotted Python symbol refs |
 | `imports` | `dict[str, ImportBinding]` | `import x`, `from x import y` |
 | `includes` | `list[IncludeEdge]` | `include "path" as alias` |
 | `call_sites` | `list[CallSite]` | `callee(...)` with kwarg ranges |
-| `externals` | `list[str]` | Names of externals |
+| `externals` | `list[str]` | Declared external paths in source order |
 | `overrides` | `dict[str, dict]` | Override target → LSP Range |
 
 ### Sub-types

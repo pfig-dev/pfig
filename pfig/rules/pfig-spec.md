@@ -11,7 +11,7 @@ Wiring-only DSL: constructors + kwargs. No instance method calls, conditionals, 
 
 **@ sigil:** `@name` = shared (memoized), `@name()` / `@name(k=v)` = fresh with kwargs overlay, `@name.attr[.attr...]` = attribute or bound method (any depth). Provider = recipe. `@name.attr()` is not a call.
 
-**Keywords:** `import` / `from ... import ...` | `include "path" as alias` (explicit filesystem path, relative to containing file) | `override path = expr` | `external path` (path = name or alias/name)
+**Keywords:** `import` / `from ... import ...` | `include "path" as alias` (explicit filesystem path, relative to containing file) | `override path = expr` | `external path` or `external a, b` (one line; each path can be qualified)
 
 **Bindings:** `name = value` or `name = Class(kwarg=@other)`. Bare identifiers only (no `/`, no `-`, no leading digit).
 
@@ -30,7 +30,7 @@ Slash `/` is ONLY for include namespaces. Cannot define `foo/bar = ...`.
 
 **Use @ for:** pfig bindings (`@model`, `@consts/batch`), fresh calls (`@base_dl(shuffle=True)`), attribute and method chains (`@trainer.fit`, `@model.encoder.weight`, `@outer.data.copy`)
 
-**No @ for:** Python symbols (`torch.optim.Adam`, `nn.Linear`, `helpers.get_params`). Use helpers for instance methods: `params=helpers.get_params(@model)`.
+**No @ for:** Python symbols (`torch.optim.Adam`, `nn.Linear`, `helpers.get_params`). For instance methods, define a Python helper and bind `params = helpers.get_params(model=@model)`, then pass `params=@params` to the consumer.
 
 ## Values & Expressions
 
@@ -40,13 +40,13 @@ Slash `/` is ONLY for include namespaces. Cannot define `foo/bar = ...`.
 
 ## Externals & Profiles
 
-`external path` = runtime knob (path = name or alias/name), set via `--set` or `--profile`. Missing → validation error.
+Declare runtime inputs with `external path` or group several on one line with `external a, b`. Supply values via `--set`, `--profile`, or Python `externals`. Targeted validation and execution require only effective reachable inputs; rootless compilation checks the whole file.
 
 Profiles: `override path = expr` (externals only). Profiles cannot override normal values.
 
 ## Reserved / Magic
 
-`__entrypoint__` = zero-argument callable for run. `__snapshot__` = snapshot destination (CLI supports string literals/direct refs; Python `run()` also evaluates expressions).
+`__entrypoint__` = zero-argument callable for run. `__snapshot__` = snapshot destination. Both the CLI and Python `run()` evaluate expressions such as `__snapshot__ = "./snapshots/" + @experiment`.
 
 ## Declarative Resolution
 

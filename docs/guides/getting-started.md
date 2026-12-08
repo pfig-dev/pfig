@@ -99,11 +99,13 @@ their own namespace; `@base/epochs` refers to the value in `base.pfig`.
 Externals separate the runtime environment from algorithm parameters:
 
 ```pfig
-external device
-external data_dir
+external device, data_dir
 
 trainer = Trainer(device=@device, data_dir=@data_dir)
 ```
+
+Use commas to group inputs on one line, or write a separate `external`
+statement for each input.
 
 Supply them when running your complete config:
 

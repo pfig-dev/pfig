@@ -1,8 +1,7 @@
 Language & Implementation Specification
 ======================================
 
-This document describes the current implementation, rather than a roadmap of
-proposed features. See also the [Syntax Reference](../reference/syntax_reference.md),
+See also the [Syntax Reference](../reference/syntax_reference.md),
 [CLI Reference](../reference/cli.md), [Python API](../reference/api_reference.md),
 and [Snapshot Format Reference](../reference/snapshot_format.md).
 

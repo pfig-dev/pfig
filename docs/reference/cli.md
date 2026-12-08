@@ -46,10 +46,12 @@ In editor-integrated views, source navigation sends a GET request to the callbac
 with `uri`, `line`, and `character` query parameters. If the callback URL already
 has query parameters, pfig appends these values with `&`.
 
-Without `--reveal-url`, clicking a reference zooms to its target binding
-instead of opening a local `file://` URL. The viewer opens the target's file
-in Overview and reveals the target if it was folded in Compact mode.
-Other open files stay open; clicking a reference does not enter Solo.
+By default, clicking a reference zooms to its binding. In Overview, the viewer
+opens the target's file and keeps other files open. It also reveals bindings
+folded by **Values → Compact**. If the binding is outside the Solo view, the
+viewer returns to the full graph.
+
+### Views, cards, and connections
 
 **Overview** shows one card per source file, labeled with its directory
 and filename. Files in the same folder share a stripe and fill color
@@ -60,10 +62,10 @@ Expanding or collapsing a file or binding card keeps its position on screen
 and preserves zoom. Double-click a file or binding card to fit it in the viewport.
 Select an expanded file or binding to emphasize its connections. Edges stay behind cards unless you hover over or select an edge.
 Click the canvas to clear the selection.
-Each binding has one output port. References of the same kind to the same
-input share an edge. Hover over or select an edge to see which binding supplies
-the input and whether it is a shared reference or a fresh call. Reference counts
-exclude duplicate include aliases. You can still search for bindings by alias.
+References of the same kind to the same input share an edge. Hover over or
+select an edge to see which binding supplies the input and whether it is a
+shared reference or a fresh call. Reference counts exclude duplicate include
+aliases. You can still search for bindings by alias.
 Fresh-instance cards have dashed borders. A number on a dashed arrow counts
 fresh calls to the same input. Numbers on
 arrows to or from collapsed files count their bundled references. Overrides
@@ -85,23 +87,47 @@ provider is in a collapsed file. Hover over a truncated argument
 to read the full preview. Numeric expressions show their results when the viewer
 can calculate them from config values without running providers.
 
-Open **⋯** beside a card's name to solo it with its **Dependencies**,
-**Dependents**, or **Both directions**. All three keep the selected card. File Solo follows the bindings in that file
-and shows the files they reach in the chosen direction.
-**Find a binding** shows the selected binding and its dependencies.
-Select the active option again or press **Esc** to return to the full view.
 To inspect literal values as separate cards, change **Values**
 from **Compact** to **Separate cards**. List and tuple cards show the item
 count and a numbered preview, including arguments for fresh calls.
 
+### Focus and arrange the graph
+
+Right-click a file or binding card and choose **Solo dependencies**,
+**Solo dependents**, or **Solo both directions**. All three keep the selected
+card. File Solo follows the bindings in that file and shows the files they
+reach in the chosen direction. The same menu can expand or collapse a file
+or a binding's arguments, depending on the card.
+**Find a binding** shows the selected binding and its dependencies.
+Choose the active Solo option again or press **Esc** to return to the full view.
+
+Use **Layout** to choose **Horizontal**, **Compact horizontal**, or
+**Compact vertical**. The spacing sliders adjust horizontal and vertical gaps
+independently. Use **Theme**, **Card opacity**, **Card border thickness**, and
+**Connector thickness** to adjust appearance.
+
+In either horizontal layout, outgoing edges from binding cards have separate
+ports. Drag a port along the card's right edge to move it; double-click it to
+restore automatic placement. The vertical layout shares one output port per card.
+
+Hold **Shift**, **Ctrl**, or **Command** while clicking to select multiple binding
+cards. Right-click the selection for **Align left**, **Align right**, **Align top**,
+or **Align bottom**. An alignment is disabled if there is no shared edge position
+that keeps the selected cards inside their file frames.
+
+### Export images and save layouts
+
 **Export SVG (browser only)** embeds HTML and may appear blank in vector
 editors such as Inkscape. Use **Export PNG** for a broadly supported image.
 
-Use **Save layout** and **Load layout** to restore card positions and view
-settings for the same graph in the original checkout. Layout files are not
-portable between checkout paths: file groups use absolute paths, so expanded
-groups, frame positions, and some custom port positions may not be restored
-elsewhere. Exit Solo before saving.
+Use **Save layout** to download a JSON file with card positions, manual port
+positions, and view settings. **Load layout** restores them and fits the graph
+in the viewport. Layout files are only supported for the same graph in the
+original checkout. File groups use absolute paths, so expanded groups, frame
+positions, and some custom port positions may not be restored elsewhere. Exit
+Solo before saving.
+
+### Options
 
 `pfig view` accepts the same graph-relevant inputs as validation and execution,
 including `--profile`, `--set`, `--strict`, and
@@ -148,7 +174,8 @@ the launch directory. Neither plan inherits inputs from the other.
 Refresh recompiles both plans without running providers or the entrypoint.
 
 Like `pfig diff`, this command takes the base first and the proposed configuration second.
-It accepts the same server, scope, and runtime options as [`pfig view`](#view).
+It accepts the same server, scope, and runtime options as [`pfig view`](#view)
+and uses the same [layout and focus controls](#focus-and-arrange-the-graph).
 
 ## validate
 
@@ -551,7 +578,8 @@ Comments are preserved in five positions:
 - **Trailing the file** — emitted after the last statement.
 - **Inside List/Dict/Tuple containers** — leading an element, trailing an element on the same line, or dangling at the end before the closing bracket. A container that contains any internal comment is always rendered multi-line.
 
-**Known limitation:** comments inside a `Call`/`BuiltinCall`'s parentheses (e.g. `Foo(a=1, # …\n b=2)`) currently get pulled out to lead the following statement rather than staying with the call. See the `TODO` in [`pfig/fmt.py`](https://github.com/pfig-dev/pfig/blob/main/pfig/fmt.py).
+Put comments about a call above the statement. The formatter moves comments
+between call arguments to the end of the statement or to separate lines after it.
 
 ## replay
 

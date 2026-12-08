@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-08
+
+### Added
+- Declare multiple runtime inputs on one line, for example `external device, data_dir`. The formatter preserves the group, and the language server indexes each name separately.
+- Graph viewer: compact horizontal and vertical layouts, adjustable spacing and appearance, movable output ports in horizontal layouts, and multi-card alignment.
+- Graph viewer: save and load layouts as JSON for the same graph and checkout, and export browser-only SVG alongside PNG.
+
+### Changed
+- Graph cards now offer Solo and expand/collapse actions in their right-click menus. Image exports frame the graph content and include a compact legend.
+- Updated the public documentation for installation, CLI usage, snapshots, and editor integration.
+
+## [0.1.0] - 2026-11-25
+
 ### Added
 - Floor division (`//`) in config expressions, with the same precedence as `*` and `/`.
 - Open-source launch readiness: docs, CI, security hardening, examples, and publish workflows.
@@ -22,4 +35,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Mount statements, `--mount`, mount API/settings parameters, and `package://` config discovery. Use explicit filesystem includes and copy/vendor shared `.pfig` files instead.
 - Mount mappings in newly generated snapshots and bundles. Bundle format v2 preserves filesystem include trees; filesystem-only v1 bundles remain readable, while mounted v1 bundles must be recreated.
 
-[Unreleased]: https://github.com/pfig-dev/pfig/compare/main...HEAD
+[Unreleased]: https://github.com/pfig-dev/pfig/compare/v0.2.0...main
+[0.2.0]: https://github.com/pfig-dev/pfig/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/pfig-dev/pfig/tree/v0.1.0

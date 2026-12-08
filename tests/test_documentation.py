@@ -66,10 +66,27 @@ def test_documented_cli_arguments(path):
     assert checked
 
 
-@pytest.mark.parametrize("path", ["docs/guides/getting-started.md", "docs/guides/patterns.md"])
-def test_guide_configs_parse(path):
-    for source in fenced_blocks(path, "pfig"):
-        parse_pfig_source(source)
+@pytest.mark.parametrize(
+    "path",
+    [
+        "docs/guides/getting-started.md",
+        "docs/guides/patterns.md",
+        "docs/guides/snapshots.md",
+        "docs/reference/syntax_reference.md",
+        "pfig/rules/pfig-developer-guide.md",
+        "pfig/rules/pfig-friendly-python.md",
+        "pfig/rules/pfig-spec.md",
+    ],
+)
+def test_documented_configs_parse(path):
+    examples = fenced_blocks(path, "pfig")
+    assert examples
+    for source in examples:
+        if source.startswith("# Invalid - positional arguments"):
+            with pytest.raises(ParseError, match="Positional arguments are not supported"):
+                parse_pfig_source(source)
+        else:
+            parse_pfig_source(source)
 
 
 @pytest.mark.parametrize(
