@@ -89,7 +89,6 @@ class PfigLexer(RegexLexer):
         "external_stmt": [
             (r"\s+", Text),
             (r"[A-Za-z_]\w*(?:/[A-Za-z_]\w*)*", Name.Variable),
-            (r",", Punctuation),
             (r"$", Text, "#pop"),
         ],
         "override_stmt": [
