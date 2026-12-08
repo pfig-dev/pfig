@@ -66,9 +66,14 @@ class IncludeStmt(ASTNode):
 
 @dataclass
 class ExternalStmt(ASTNode):
-    """external path"""
+    """external path [, path]*"""
 
     path: PathExpr
+    additional_paths: tuple[PathExpr, ...] = ()
+
+    @property
+    def paths(self) -> tuple[PathExpr, ...]:
+        return (self.path, *self.additional_paths)
 
 
 @dataclass
@@ -235,8 +240,17 @@ class PFigFile(ASTNode):
         return [stmt for stmt in self.statements if isinstance(stmt, IncludeStmt)]
 
     def externals(self) -> List[ExternalStmt]:
-        """Get all external declarations."""
-        return [stmt for stmt in self.statements if isinstance(stmt, ExternalStmt)]
+        """Get one declaration per external path, in source order."""
+        declarations = []
+        for stmt in self.statements:
+            if not isinstance(stmt, ExternalStmt):
+                continue
+            if not stmt.additional_paths:
+                declarations.append(stmt)
+                continue
+            declarations.append(ExternalStmt(stmt.position, stmt.path))
+            declarations.extend(ExternalStmt(path.position, path) for path in stmt.additional_paths)
+        return declarations
 
     def overrides(self) -> List[OverrideStmt]:
         """Get all override statements."""

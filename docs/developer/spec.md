@@ -148,8 +148,10 @@ not a deep copy of its shared dependencies.
 
 ## 5) Externals and profiles
 
-`external path` declares a runtime input. Supply it using `--set`, Python
-`externals`, or profiles. Normal configs cannot override declared externals.
+`external path` declares a runtime input. One statement can declare multiple
+inputs with `external path, path, ...`, all on the same line. Supply them using
+`--set`, Python `externals`, or profiles. Normal configs cannot override declared
+externals.
 Algorithm parameters should generally be ordinary values; environment settings
 such as device and output directory should be externals.
 

@@ -59,17 +59,21 @@ external config/batch_size
 class TestExternalExecution:
     """Test external execution and validation."""
 
-    def test_external_with_provided_values(self):
+    @pytest.mark.parametrize(
+        "declarations",
+        ["external output_dir\nexternal num_gpus", "external output_dir, num_gpus"],
+    )
+    def test_external_with_provided_values(self, declarations):
         """Test that externals work when values are provided."""
-        config = """
-external output_dir
-external num_gpus
-
+        config = (
+            declarations
+            + """
 result = {
     "output": @output_dir,
     "gpus": @num_gpus
 }
 """
+        )
         externals = {"output_dir": "./test_runs", "num_gpus": 4}
         result = instantiate("result", source=config, externals=externals)
 
