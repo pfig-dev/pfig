@@ -58,7 +58,7 @@ export function applyGraphLayoutPositions(nodes: Node[], positions: GraphLayoutF
     : node);
 }
 
-/** Store ports without absolute paths so a layout can travel with the source. */
+/** Remap the leading graph URI only; embedded file group IDs still contain absolute paths. */
 export function remapLayoutOutputPorts(positions: OutputPortPositions, from: string, to: string): OutputPortPositions {
   const prefix = `[${JSON.stringify(from)},`;
   const replacement = `[${JSON.stringify(to)},`;

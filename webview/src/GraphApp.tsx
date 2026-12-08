@@ -507,8 +507,11 @@ function Toolbar({
           Export SVG (browser only)
         </button>
         <button type="button" disabled={!layoutReady || isSolo} onClick={onSaveLayout}
-          title={isSolo ? "Exit Solo to save the layout." : undefined}>Save layout</button>
-        <button type="button" disabled={!layoutReady} onClick={() => layoutInput.current?.click()}>Load layout</button>
+          title={isSolo ? "Exit Solo to save the layout." : "Layouts are only supported in the original checkout."}>
+          Save layout
+        </button>
+        <button type="button" disabled={!layoutReady} onClick={() => layoutInput.current?.click()}
+          title="Load a layout saved for this graph in the original checkout.">Load layout</button>
         <input ref={layoutInput} type="file" accept=".json" hidden onChange={(event) => {
           const file = event.currentTarget.files?.[0];
           if (file) onLoadLayout(file);
