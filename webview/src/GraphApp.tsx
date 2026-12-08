@@ -335,6 +335,7 @@ function Toolbar({
   onSaveLayout,
   onLoadLayout,
   layoutReady,
+  isSolo,
   comparison,
 }: {
   comparison?: React.ReactNode;
@@ -362,6 +363,7 @@ function Toolbar({
   onSaveLayout: () => void;
   onLoadLayout: (file: File) => void;
   layoutReady: boolean;
+  isSolo: boolean;
 }) {
   const layoutInput = useRef<HTMLInputElement>(null);
   return (
@@ -503,7 +505,8 @@ function Toolbar({
         <button type="button" onClick={() => onExport("svg")}>
           Export SVG
         </button>
-        <button type="button" disabled={!layoutReady} onClick={onSaveLayout}>Save layout</button>
+        <button type="button" disabled={!layoutReady || isSolo} onClick={onSaveLayout}
+          title={isSolo ? "Exit Solo to save the layout." : undefined}>Save layout</button>
         <button type="button" disabled={!layoutReady} onClick={() => layoutInput.current?.click()}>Load layout</button>
         <input ref={layoutInput} type="file" accept=".json" hidden onChange={(event) => {
           const file = event.currentTarget.files?.[0];
@@ -1384,6 +1387,7 @@ export function GraphApp() {
         onExport={onExport}
         onSaveLayout={onSaveLayout}
         onLoadLayout={onLoadLayout}
+        isSolo={isSolo}
         layoutReady={vm?.ok === true && mode === vm.mode && layoutTick > 0 && !layoutProbe && !exportingImage}
       />
       {vm?.ok ? (
