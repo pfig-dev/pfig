@@ -1,8 +1,17 @@
 import type { GraphViewModel, RangeJson } from "./types";
-import type { ExportPngOpts, GraphExportColorMode } from "./graphPngExport";
+import type { GraphLayout, GraphSpacing } from "./elkLayout";
+import type { GraphExportColorMode, GraphExportFormat, GraphExportOptions } from "./graphImageExport";
+import type { OutputPortPositions } from "./graphOutputPorts";
 
-type GraphWebviewState = {
+export type GraphWebviewState = {
   showValueNodes?: boolean;
+  layout?: GraphLayout;
+  cardOpacity?: number;
+  cardBorderWidth?: number;
+  connectorWidth?: number;
+  spacing?: GraphSpacing;
+  outputPortPositions?: OutputPortPositions;
+  /** Legacy: inverted semantics; migrated once to `showValueNodes`. */
   foldValueNodes?: boolean;
 };
 
@@ -49,10 +58,10 @@ function browserColorMode(): GraphExportColorMode {
   return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
 }
 
-function downloadPng(base64: string): void {
+function downloadImage(dataUrl: string, format: GraphExportFormat): void {
   const a = document.createElement("a");
-  a.href = `data:image/png;base64,${base64}`;
-  a.download = "pfig-graph.png";
+  a.href = dataUrl;
+  a.download = `pfig-graph.${format}`;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -107,10 +116,12 @@ function createBrowserTransport(): GraphHostTransport {
       if (typeof msg !== "object" || msg === null || !("type" in msg)) {
         return;
       }
-      const m = msg as { type?: string; base64?: string; message?: string };
+      const m = msg as { type?: string; base64?: string; dataUrl?: string; message?: string };
       if (m.type === "exportPngResult" && typeof m.base64 === "string") {
-        downloadPng(m.base64);
-      } else if (m.type === "exportPngError" && typeof m.message === "string") {
+        downloadImage(`data:image/png;base64,${m.base64}`, "png");
+      } else if (m.type === "exportSvgResult" && typeof m.dataUrl === "string" && m.dataUrl.startsWith("data:image/svg+xml")) {
+        downloadImage(m.dataUrl, "svg");
+      } else if ((m.type === "exportPngError" || m.type === "exportSvgError") && typeof m.message === "string") {
         window.alert(m.message);
       }
     },
@@ -167,8 +178,9 @@ export function createGraphHostTransport(): GraphHostTransport {
   return createBrowserTransport();
 }
 
-export function defaultExportOptions(colorMode: GraphExportColorMode): ExportPngOpts {
-  return {
+export function defaultExportOptions(format: GraphExportFormat, colorMode: GraphExportColorMode): GraphExportOptions {
+  return format === "svg" ? { format, colorMode } : {
+    format,
     exportDpi: 300,
     exportMaxEdgePx: 8192,
     colorMode,

@@ -2,7 +2,7 @@ import { createContext, useContext } from "react";
 
 /** Which edges to emphasize in the graph (glow). */
 export type EdgeHoverHighlight =
-  | { kind: "source"; nodeId: string }
+  | { kind: "source"; nodeId: string; handle?: string }
   | { kind: "sink"; nodeId: string; port: string }
   | null;
 
@@ -16,6 +16,7 @@ type EdgeEnd = {
   id: string;
   source: string;
   target: string;
+  sourceHandle?: string | null;
   targetHandle?: string | null;
 };
 
@@ -35,14 +36,13 @@ export function computeGlowingNodeIds(
   if (hl?.kind === "source") {
     s.add(hl.nodeId);
     for (const e of edges) {
-      if (e.source === hl.nodeId) s.add(e.target);
+      if (edgeMatchesHighlight(e, hl)) s.add(e.target);
     }
   }
   if (hl?.kind === "sink") {
     s.add(hl.nodeId);
     for (const e of edges) {
-      const port = portFromTargetHandle(e.targetHandle);
-      if (e.target === hl.nodeId && port === hl.port) s.add(e.source);
+      if (edgeMatchesHighlight(e, hl)) s.add(e.source);
     }
   }
   return s;
@@ -59,13 +59,10 @@ export function portFromTargetHandle(handle: string | null | undefined): string 
 }
 
 export function edgeMatchesHighlight(
-  source: string,
-  target: string,
-  targetHandle: string | null | undefined,
+  edge: EdgeEnd,
   hl: EdgeHoverHighlight
 ): boolean {
   if (!hl) return false;
-  if (hl.kind === "source") return source === hl.nodeId;
-  const port = portFromTargetHandle(targetHandle);
-  return hl.kind === "sink" && target === hl.nodeId && port === hl.port;
+  if (hl.kind === "source") return edge.source === hl.nodeId && (!hl.handle || edge.sourceHandle === hl.handle);
+  return edge.target === hl.nodeId && portFromTargetHandle(edge.targetHandle) === hl.port;
 }

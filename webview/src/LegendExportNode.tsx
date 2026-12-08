@@ -1,43 +1,40 @@
 import { memo } from "react";
 
-import {
-  BINDING_NODE_WIDTH,
-  EXPORT_LEGEND_FLOW_HEIGHT,
-  OVERVIEW_LEGEND_FLOW_HEIGHT,
-} from "./graphBindingConstants";
-import { FileLegendContent, LegendContent } from "./graphLegend";
-import { GRAPH_LEGEND } from "./graphNodeTheme";
+import { folderAccentExamples, folderAccentStyle } from "./graphFolderColors";
+import { EdgeSample, NodeSwatch } from "./graphLegend";
+import { GRAPH_LEGEND, type NodeVisualKind } from "./graphNodeTheme";
+import { OVERVIEW_LEGEND } from "./graphOverview";
 
-const valuePalette = GRAPH_LEGEND.nodes.find((x) => x.key === "value")!.palette;
+export type ExportLegendData = {
+  maxWidth: number;
+  overview: boolean;
+  nodeKinds: ReadonlySet<NodeVisualKind>;
+  edgeStrokes: ReadonlySet<string>;
+};
 
-/**
- * PNG export only: same card width, padding, font size, and border treatment as binding nodes;
- * transparent fill so the graph shows through.
- */
-export const LegendExportNode = memo(function LegendExportNode({ data }: { data: { overview?: boolean } }) {
-  const cardBorder =
-    valuePalette.borderStyle === "solid"
-      ? `1px solid ${valuePalette.border}`
-      : `2px ${valuePalette.borderStyle} ${valuePalette.border}`;
-
+export const LegendExportNode = memo(function LegendExportNode({ data }: { data: ExportLegendData }) {
   return (
-    <div
-      className="binding-node binding-node--value"
-      style={{
-        width: BINDING_NODE_WIDTH,
-        minWidth: BINDING_NODE_WIDTH,
-        maxWidth: BINDING_NODE_WIDTH,
-        boxSizing: "border-box",
-        border: cardBorder,
-        borderRadius: 6,
-        background: "transparent",
-        color: "var(--pfig-fg, #ccc)",
-        fontSize: 12,
-        padding: "6px 8px",
-        minHeight: data.overview ? OVERVIEW_LEGEND_FLOW_HEIGHT : EXPORT_LEGEND_FLOW_HEIGHT,
-      }}
-    >
-      {data.overview ? <FileLegendContent /> : <LegendContent />}
-    </div>
+    <aside className="pfig-export-legend" aria-label="Legend" style={{ maxWidth: data.maxWidth }}>
+      {GRAPH_LEGEND.nodes.filter(({ key }) => data.nodeKinds.has(key)).map((item) => (
+        <span className="pfig-export-legend-item" key={item.key}>
+          <NodeSwatch palette={item.palette} /><span>{item.label}</span>
+        </span>
+      ))}
+      {GRAPH_LEGEND.edges.filter(({ stroke }) => data.edgeStrokes.has(stroke)).map((item) => (
+        <span className="pfig-export-legend-item" key={item.key}>
+          <EdgeSample stroke={item.stroke} dashed={item.dashed} /><span>{item.label}</span>
+        </span>
+      ))}
+      {data.overview ? (
+        <span className="pfig-export-legend-item">
+          <span
+            className="pfig-folder-accent pfig-folder-swatch"
+            style={folderAccentStyle(folderAccentExamples[0])}
+            aria-hidden
+          />
+          <span>Stripe and fill mark the folder. {OVERVIEW_LEGEND}</span>
+        </span>
+      ) : null}
+    </aside>
   );
 });
