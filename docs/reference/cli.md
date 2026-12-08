@@ -46,11 +46,10 @@ In editor-integrated views, source navigation sends a GET request to the callbac
 with `uri`, `line`, and `character` query parameters. If the callback URL already
 has query parameters, pfig appends these values with `&`.
 
-Without `--reveal-url`, clicking a reference zooms to its target binding
-instead of opening a local `file://` URL. The viewer opens the target's file
-in Overview and reveals the target if it was folded in Compact mode.
-Other open files stay open. Following a reference does not enter Solo, but it
-exits Solo if the target is outside the focused view.
+By default, clicking a reference zooms to its binding. In Overview, the viewer
+opens the target's file and keeps other files open. It also reveals bindings
+folded by **Values → Compact**. If the binding is outside the Solo view, the
+viewer returns to the full graph.
 
 ### Views, cards, and connections
 
@@ -123,10 +122,10 @@ editors such as Inkscape. Use **Export PNG** for a broadly supported image.
 
 Use **Save layout** to download a JSON file with card positions, manual port
 positions, and view settings. **Load layout** restores them and fits the graph
-in the viewport; it does not restore your previous pan and zoom. Layout files are
-only supported for the same graph in the original checkout. File groups use
-absolute paths, so expanded groups, frame positions, and some custom port positions
-may not be restored elsewhere. Exit Solo before saving.
+in the viewport. Layout files are only supported for the same graph in the
+original checkout. File groups use absolute paths, so expanded groups, frame
+positions, and some custom port positions may not be restored elsewhere. Exit
+Solo before saving.
 
 ### Options
 
@@ -579,7 +578,8 @@ Comments are preserved in five positions:
 - **Trailing the file** — emitted after the last statement.
 - **Inside List/Dict/Tuple containers** — leading an element, trailing an element on the same line, or dangling at the end before the closing bracket. A container that contains any internal comment is always rendered multi-line.
 
-**Known limitation:** comments inside a `Call`/`BuiltinCall`'s parentheses (e.g. `Foo(a=1, # …\n b=2)`) currently get pulled out to lead the following statement rather than staying with the call. See the `TODO` in [`pfig/fmt.py`](https://github.com/pfig-dev/pfig/blob/main/pfig/fmt.py).
+Put comments about a call above the statement. The formatter moves comments
+between call arguments to the end of the statement or to separate lines after it.
 
 ## replay
 

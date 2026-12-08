@@ -143,9 +143,8 @@ overrides now target `base/device` and `base/data_dir`. The profile file itself
 stays unchanged. Running `config.pfig` directly still uses
 `--profile profiles/gpu.pfig`, without a prefix.
 
-The application prefix follows the include structure, so renaming `base` or
-adding another wrapper also changes the prefix. pfig keeps this target explicit
-rather than guessing which included config should receive an environment profile.
+Use the include alias path as the profile prefix. Update the prefix when you
+rename an alias or add another wrapper to the include path.
 
 **Best practice:** expose tunable parameters as named bindings in the base config.
 Overrides replace entire bindings; they do not patch fields or deeply nested

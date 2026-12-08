@@ -45,8 +45,7 @@ optimizer = torch.optim.Adam(params=@params, lr=@lr)
 ```
 
 Define `get_params` as a Python helper that accepts `model` by keyword and
-returns `model.parameters()`. Do not write `@torch.optim.Adam` or
-`@model.parameters()`.
+returns `model.parameters()`.
 
 ## Limitations
 

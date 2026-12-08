@@ -37,8 +37,8 @@ Materializer      # Converts specs to live Python objects
 ```
 
 A grouped `external` declaration is one `ExternalStmt`. Its `paths` property
-returns each declared path in source order; `PFigFile.externals()` returns one
-declaration per path for consumers that do not need to preserve grouping.
+returns each declared path in source order. `PFigFile.externals()` returns one
+declaration per path.
 
 ## Core Components
 
