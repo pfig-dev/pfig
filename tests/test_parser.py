@@ -168,6 +168,23 @@ class TestExternalStatements:
         with pytest.raises(ParseError, match="Expected IDENT"):
             parse_pfig_source(source, filename="test.pfig")
 
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "external device,\n    data_dir",
+            "external device, # supplied later\n    data_dir",
+            "external device\n    , data_dir",
+            "external device, paths/\n    data_dir",
+            "external\n    device, data_dir",
+        ],
+    )
+    def test_comma_separated_externals_cannot_span_lines(self, source):
+        with pytest.raises(
+            ParseError, match="Comma-separated external declarations must stay on one line"
+        ) as exc:
+            parse_pfig_source(source, filename="test.pfig")
+        assert exc.value.position.line == 2
+
 
 class TestOverrideStatements:
     """Test parsing of override statements."""

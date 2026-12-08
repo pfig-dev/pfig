@@ -177,12 +177,21 @@ class Parser:
 
     def parse_external_stmt(self) -> ExternalStmt:
         """Parse: external path [, path]*"""
+        start = self.pos
         position = self.advance().position  # consume 'external'
         path = self.parse_path()
         additional_paths = []
         while self.match(TokenType.COMMA):
             self.advance()
             additional_paths.append(self.parse_path())
+        if additional_paths:
+            # advance() skips newlines, including any after the last path.
+            for token in self.tokens[start : self.pos]:
+                if token.type != TokenType.NEWLINE and token.position.line != position.line:
+                    raise ParseError(
+                        "Comma-separated external declarations must stay on one line",
+                        token.position,
+                    )
         return ExternalStmt(position, path, tuple(additional_paths))
 
     def parse_override_stmt(self) -> OverrideStmt:
