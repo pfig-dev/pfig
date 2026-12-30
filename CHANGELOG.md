@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - The graph viewer and graph comparisons no longer import the configuration's Python dependencies. Use `pfig validate` to check runtime imports and signatures.
+- Unaliased dotted imports follow Python's binding rules: after `import foo.bar`, use `foo.bar.C`. Use `import foo.bar as bar` to refer to `bar.C`.
 
 ## [0.2.0] - 2026-12-08
 

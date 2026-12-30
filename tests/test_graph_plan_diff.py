@@ -341,6 +341,26 @@ def test_compare_reports_compile_failure_by_side(tmp_path, bad_side):
     assert "diff" not in vm
 
 
+def test_compare_normalizes_unaliased_dotted_imports(tmp_path):
+    base = tmp_path / "base.pfig"
+    proposed = tmp_path / "proposed.pfig"
+    base.write_text(
+        "import absent_graph_pkg.models\n"
+        "model = absent_graph_pkg.models.Model(dtype=absent_graph_pkg.models.FP16)\n"
+    )
+    proposed.write_text(
+        "import absent_graph_pkg.models as models\nmodel = models.Model(dtype=models.FP16)\n"
+    )
+    vm = build_graph_view_model_for_uri(proposed, compare_to=base)
+    assert vm["ok"], vm.get("error")
+    assert vm["diff"]["counts"] == {"added": 0, "modified": 0, "removed": 0}
+    original = build_graph_view_model_for_uri(base)
+    (model,) = original["nodes"]
+    assert model["provider"]["callableFqn"] == "absent_graph_pkg.models.Model"
+    (dtype,) = model["provider"]["kwargs"]
+    assert dtype["inlinePreview"] == "absent_graph_pkg.models.FP16"
+
+
 def test_compare_matches_symbolic_aliases_without_losing_wiring(tmp_path):
     base = tmp_path / "base.pfig"
     proposed = tmp_path / "proposed.pfig"
@@ -421,15 +441,44 @@ def test_symbolic_profile_inputs_agree_across_aliases(tmp_path):
     root.write_text('include "child.pfig" as left\ninclude "child.pfig" as right\n')
     profile = tmp_path / "profile.pfig"
     profile.write_text(
-        "import absent_profile_pkg as pkg\nfrom absent_profile_pkg import KEY\n"
-        "override left/input = {'value': pkg.KEY}\noverride right/input = {'value': KEY}\n"
+        "import absent_profile_pkg as pkg\nfrom absent_profile_pkg import KEY, Factory\n"
+        "override left/input = {'value': [pkg.Factory(key=pkg.KEY)]}\n"
+        "override right/input = {'value': [Factory(key=KEY)]}\n"
     )
     vm = build_graph_view_model_for_uri(root, profiles=[str(profile)], compare_to=root)
     assert vm["ok"], vm.get("error")
     assert vm["diff"]["counts"] == {"added": 0, "modified": 0, "removed": 0}
     assert {n["binding"]["valuePreview"] for n in vm["nodes"]} == {
-        "{'value': absent_profile_pkg.KEY}"
+        "{'value': [absent_profile_pkg.Factory(key=absent_profile_pkg.KEY)]}"
     }
+
+
+@pytest.mark.parametrize("recipe", ["dict()", "dict(a=1, b=2)", "list()"])
+def test_duplicate_profile_aliases_compare_builtin_recipes_without_evaluating(tmp_path, recipe):
+    from pfig import compile_pfig, parse_pfig_source
+
+    (tmp_path / "child.pfig").write_text("external input\n")
+    root = tmp_path / "root.pfig"
+    config = 'include "child.pfig" as left\ninclude "child.pfig" as right\n'
+    root.write_text(config)
+    profile = tmp_path / "profile.pfig"
+    profile.write_text(f"override left/input = [{recipe}]\noverride right/input = [{recipe}]\n")
+
+    vm = build_graph_view_model_for_uri(root, profiles=[str(profile)], compare_to=root)
+    assert vm["ok"], vm.get("error")
+    assert vm["diff"]["counts"] == {"added": 0, "modified": 0, "removed": 0}
+    assert {n["binding"]["valuePreview"] for n in vm["nodes"]} == {f"[{recipe}]"}
+    runtime, issues = compile_pfig(parse_pfig_source(config), str(root), profile_paths=[profile])
+    assert not issues
+    assert (
+        runtime["resolved_externals"]["left/input"] == runtime["resolved_externals"]["right/input"]
+    )
+
+    profile.write_text(f"override left/input = [{recipe}]\noverride right/input = [dict(a=True)]\n")
+    vm = build_graph_view_model_for_uri(root, profiles=[str(profile)], compare_to=root)
+    assert not vm["ok"]
+    assert "Conflicting runtime assignments" in vm["error"]
+    assert "diff" not in vm
 
 
 def test_positional_deltas_do_not_mask_other_ir_fields():

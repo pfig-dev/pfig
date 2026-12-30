@@ -536,10 +536,10 @@ class RuntimeAssignment:
     source: str
 
 
-def _runtime_values_equal(left: Any, right: Any) -> bool:
-    """Compare runtime literals without collapsing types or invoking opaque equality.
+def _runtime_values_equal(left: Any, right: Any, *, structural: bool = False) -> bool:
+    """Compare typed literals, and optionally unevaluated inspection recipes.
 
-    Builtin containers compare structurally, including cycles. Other Python
+    Builtin containers compare structurally, including cycles. Opaque runtime
     objects (including container subclasses) compare only by identity.
     """
     # PythonSymbol is a frozen spelling used by inspection-only profile inputs.
@@ -566,12 +566,38 @@ def _runtime_values_equal(left: Any, right: Any) -> bool:
             if left != right:
                 return False
             continue
-        if type(left) not in (list, tuple, dict):
-            return False
         pair = (id(left), id(right))
         if pair in seen:
             continue
         seen.add(pair)
+        if structural:
+            # Compare recipe contents, not compiler metadata such as source positions.
+            if type(left) is ProviderSpec:
+                pending.extend(
+                    (
+                        (left.callable_obj, right.callable_obj),
+                        (left.args, right.args),
+                        (left.kwargs, right.kwargs),
+                    )
+                )
+                continue
+            if type(left) is LiteralValue:
+                pending.append((left.value, right.value))
+                continue
+            if type(left) is BinaryOpExpr:
+                pending.extend(
+                    (
+                        (left.operator, right.operator),
+                        (left.left, right.left),
+                        (left.right, right.right),
+                    )
+                )
+                continue
+            if type(left) is UnaryOpExpr:
+                pending.extend(((left.operator, right.operator), (left.operand, right.operand)))
+                continue
+        if type(left) not in (list, tuple, dict):
+            return False
         if len(left) != len(right):
             return False
         if type(left) is dict:
@@ -657,6 +683,8 @@ def resolve_runtime_layers(
     binding_origins: Dict[str, BindingId],
     declared_externals: Set[str],
     layers: Sequence[RuntimeInputLayer],
+    *,
+    structural: bool = False,
 ) -> Dict[BindingId, RuntimeAssignment]:
     """Resolve input layers canonically, without modifying inputs or expanding aliases.
 
@@ -677,7 +705,8 @@ def resolve_runtime_layers(
                 unknown_paths[path] = assignment
         for origin, assignments in grouped.items():
             if any(
-                not _runtime_values_equal(assignments[0].value, a.value) for a in assignments[1:]
+                not _runtime_values_equal(assignments[0].value, a.value, structural=structural)
+                for a in assignments[1:]
             ):
                 issues.append(
                     ValidationIssue(
@@ -951,44 +980,46 @@ class ASTCompiler:
 
     def process_import(self, import_stmt: Union[ImportStmt, FromImportStmt]):
         """Process import statements and populate import table."""
-        if self.symbolic_imports:
-            if import_stmt.module is None:
-                raise ExecutionError("Import statement missing module name")
-            if isinstance(import_stmt, ImportStmt):
-                # Match runtime compilation's local name for unaliased dotted imports.
-                name = import_stmt.alias or import_stmt.module.split(".")[0]
-                self.import_table[name] = PythonSymbol(import_stmt.module)
-            else:
-                for item in import_stmt.names:
-                    self.import_table[item.alias or item.name] = PythonSymbol(
-                        f"{import_stmt.module}.{item.name}"
-                    )
-            return
-
         import importlib
 
         try:
+            module_path = import_stmt.module
             if isinstance(import_stmt, ImportStmt):
-                if import_stmt.module is None:
+                if module_path is None:
                     raise ExecutionError("Import statement missing module name")
-                logger.debug(f"Importing module: {import_stmt.module}")
-                module = importlib.import_module(import_stmt.module)
-                name = import_stmt.alias or import_stmt.module.split(".")[0]
-                self.import_table[name] = module
-                logger.debug(f"Added import: {name} -> {import_stmt.module}")
+                root = module_path.partition(".")[0]
+                name = import_stmt.alias or root
+                # Like Python, `import a.b` loads a.b but binds a. An explicit alias
+                # binds the submodule itself, even if the alias happens to be `a`.
+                bound_path = module_path if import_stmt.alias else root
+                if self.symbolic_imports:
+                    self.import_table[name] = PythonSymbol(bound_path)
+                else:
+                    logger.debug(f"Importing module: {module_path}")
+                    module = importlib.import_module(module_path)
+                    self.import_table[name] = (
+                        module if bound_path == module_path else importlib.import_module(bound_path)
+                    )
+                logger.debug(f"Added import: {name} -> {bound_path}")
 
             elif isinstance(import_stmt, FromImportStmt):
-                if import_stmt.module is None:
+                if module_path is None:
                     raise ExecutionError("From import statement missing module name")
-                logger.debug(
-                    f"From import: {import_stmt.module} import {[item.name for item in import_stmt.names]}"
-                )
-                module = importlib.import_module(import_stmt.module)
-                for item in import_stmt.names:
-                    obj = getattr(module, item.name)
-                    name = item.alias or item.name
-                    self.import_table[name] = obj
-                    logger.debug(f"Added from import: {name} -> {import_stmt.module}.{item.name}")
+                if self.symbolic_imports:
+                    for item in import_stmt.names:
+                        self.import_table[item.alias or item.name] = PythonSymbol(
+                            f"{module_path}.{item.name}"
+                        )
+                else:
+                    logger.debug(
+                        f"From import: {module_path} import {[item.name for item in import_stmt.names]}"
+                    )
+                    module = importlib.import_module(module_path)
+                    for item in import_stmt.names:
+                        obj = getattr(module, item.name)
+                        name = item.alias or item.name
+                        self.import_table[name] = obj
+                        logger.debug(f"Added from import: {name} -> {module_path}.{item.name}")
         except (ModuleNotFoundError, ImportError) as e:
             logger.error(f"Failed to import: {e}")
             pos = getattr(import_stmt, "module_position", None) or import_stmt.position
@@ -1423,7 +1454,10 @@ class ASTCompiler:
         if resolution_issues:
             raise ValidationError(self.validation_issues)
         runtime = resolve_runtime_layers(
-            self.binding_origins, self.declared_externals, self.runtime_layers
+            self.binding_origins,
+            self.declared_externals,
+            self.runtime_layers,
+            structural=self.symbolic_imports,
         )
         effective.update({origin: LiteralValue(a.value) for origin, a in runtime.items()})
         self.runtime_inputs = {a.path: a.value for a in runtime.values()}
