@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import re
+from functools import partial
 from typing import TYPE_CHECKING
 
 from lsprotocol.types import Diagnostic, DiagnosticSeverity, Position, Range
@@ -70,13 +71,17 @@ def validate_with_pfig(
     allow_missing_externals: bool = False,
     strict: bool = False,
     index: DocumentIndex | None = None,
+    structural: bool = False,
 ) -> tuple[list[Diagnostic], dict | None]:
     """Parse and validate *text* using the pfig package.
 
+    Structural mode is for graph inspection only; it does not resolve imports
+    or perform Python signature validation. Normal editor diagnostics still do.
     Returns (diagnostics, compiled). compiled has include_graph for dependent revalidation.
     """
     try:
         from pfig import compile_pfig, parse_pfig_source
+        from pfig.execution import compile_pfig_structure
         from pfig.lexer import LexerError
         from pfig.parser import ParseError
     except ImportError:
@@ -110,12 +115,14 @@ def validate_with_pfig(
         return diagnostics, None
 
     try:
-        compiled, issues = compile_pfig(
+        compile_document = (
+            compile_pfig_structure if structural else partial(compile_pfig, strict=strict)
+        )
+        compiled, issues = compile_document(
             ast,
             filename=filename,
             externals=set_overrides or {},
             profile_paths=profiles or [],
-            strict=strict,
             allow_missing_externals=allow_missing_externals,
         )
     except Exception as exc:

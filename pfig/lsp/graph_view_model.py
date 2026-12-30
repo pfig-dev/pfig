@@ -385,7 +385,13 @@ def _compiled_expr_preview(item: Any, namespace: str, depth: int = 0) -> str:
     from itertools import islice
 
     from pfig.ast_nodes import BinaryOpExpr, UnaryOpExpr
-    from pfig.execution import FreshProviderCall, ProviderMethodRef, ProviderRef, ProviderSpec
+    from pfig.execution import (
+        FreshProviderCall,
+        ProviderMethodRef,
+        ProviderRef,
+        ProviderSpec,
+        PythonSymbol,
+    )
 
     def limited(parts: Iterator[str], count: int) -> str:
         preview = list(islice(parts, _VALUE_SEQUENCE_LIMIT))
@@ -400,6 +406,8 @@ def _compiled_expr_preview(item: Any, namespace: str, depth: int = 0) -> str:
     def child(v: Any) -> str:
         return _compiled_expr_preview(v, namespace, depth + 1)
 
+    if isinstance(item, PythonSymbol):
+        return _clip_preview(item.qualified_name)
     if isinstance(item, ProviderRef):
         return _preview_reference(item.name, namespace)
     if isinstance(item, ProviderMethodRef):
@@ -731,6 +739,7 @@ def _entrypoint_display_binding_name(compiled_expr: Any) -> str:
         ProviderMethodRef,
         ProviderRef,
         ProviderSpec,
+        PythonSymbol,
     )
 
     v = compiled_expr
@@ -744,6 +753,8 @@ def _entrypoint_display_binding_name(compiled_expr: Any) -> str:
         return f"@{v.provider_name}(…)"
     if isinstance(v, ProviderSpec):
         return _callable_fqn(v.callable_obj).split(".")[-1]
+    if isinstance(v, PythonSymbol):
+        return v.qualified_name
     return "__entrypoint__"
 
 
@@ -808,6 +819,7 @@ def _kwarg_vm_for_value(
         ProviderMethodRef,
         ProviderRef,
         ProviderSpec,
+        PythonSymbol,
     )
 
     if isinstance(val, LiteralValue):
@@ -847,20 +859,32 @@ def _kwarg_vm_for_value(
             "overlayKwargs": None,
         }
     arithmetic = isinstance(val, (BinaryOpExpr, UnaryOpExpr))
-    if arithmetic:
+    if arithmetic or isinstance(val, (list, tuple, dict)):
         preview = _compiled_expr_preview(val, binding.rpartition("/")[0])
-        result = _arithmetic_preview_result(val, values or {})
+        result = _arithmetic_preview_result(val, values or {}) if arithmetic else None
     else:
         preview = _clip_preview(str(_strip_literals_for_display(val)), 80)
         result = None
     return {
         "name": "",
-        "valueKind": "expr" if arithmetic else "literal",
+        "valueKind": "expr" if arithmetic or isinstance(val, PythonSymbol) else "literal",
         "refTargetId": None,
         "inlinePreview": preview,
         "overlayKwargs": None,
         **({"evaluatedPreview": result} if result is not None else {}),
     }
+
+
+def index_graph_source(text: str, uri: str) -> DocumentIndex:
+    """Build the navigation index; leave syntax diagnostics to the graph planner."""
+    from pfig.lexer import LexerError
+    from pfig.lsp.analysis.pfig_adapter import index_document
+    from pfig.parser import ParseError
+
+    try:
+        return index_document(text, uri)
+    except (LexerError, ParseError):
+        return DocumentIndex()
 
 
 def build_graph_view_model(
@@ -919,24 +943,23 @@ def compile_graph_plan(
         profiles=ws.profiles,
         set_overrides=ws.set_overrides,
         allow_missing_externals=ws.allow_missing_externals,
-        strict=ws.strict_signatures,
         index=index,
+        structural=True,
     )
 
-    if comparison:
-        # Editor graphs can preview partially compiled files; a comparison must
-        # not interpret partial compilation as removed wiring.
-        problem = next(
-            (
-                d
-                for d in diags
-                if d.severity == DiagnosticSeverity.Error
-                or (d.code == "missing_external" and not ws.allow_missing_externals)
-            ),
-            None,
-        )
-        if problem:
-            return None, problem.message, len(diags)
+    # An incomplete structural plan must never be rendered as removed wiring.
+    # A single graph can still display placeholders for unsupplied externals.
+    problem = next(
+        (
+            d
+            for d in diags
+            if d.severity == DiagnosticSeverity.Error
+            or (comparison and d.code == "missing_external" and not ws.allow_missing_externals)
+        ),
+        None,
+    )
+    if problem:
+        return None, problem.message, len(diags)
     if not compiled:
         return None, None, len(diags)
     return compiled, None, None
@@ -952,7 +975,7 @@ def render_graph_view_model(
     compiled: dict[str, Any],
     comparison: bool = False,
 ) -> dict[str, Any]:
-    """Render a validated plan. Comparison adds positional ports and synthetic identities."""
+    """Render a structural plan. Comparison adds positional ports and synthetic identities."""
     from pfig.ast_nodes import BinaryOpExpr, UnaryOpExpr
     from pfig.execution import (
         ExecutionError,
@@ -1456,6 +1479,8 @@ def render_graph_view_model(
                 result = _arithmetic_preview_result(val, values)
                 if result is not None:
                     value_preview = f"{value_preview} = {result}"
+            elif isinstance(val, dict):
+                value_preview = _clip_preview(_compiled_expr_preview(val, name.rpartition("/")[0]))
             elif not isinstance(val, (ProviderRef, ProviderMethodRef, FreshProviderCall)):
                 prev = str(_strip_literals_for_display(val))
                 if len(prev) > 120:
@@ -1655,6 +1680,7 @@ def render_graph_view_model(
 
     return {
         "ok": True,
+        "validation": "structural",
         "error": None,
         "nodes": nodes,
         "edges": edges,

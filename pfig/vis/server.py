@@ -17,13 +17,13 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlencode, urlparse
 
 from pfig.diff import AlignmentMode
-from pfig.lsp.analysis.pfig_adapter import index_document
 from pfig.lsp.analysis.resolver import _path_to_uri, _uri_to_path
 from pfig.lsp.graph_plan_diff import compare_graph_plans
 from pfig.lsp.graph_view_model import (
     build_graph_view_model,
     compile_graph_plan,
     graph_error,
+    index_graph_source,
     render_graph_view_model,
 )
 from pfig.lsp.state import WorkspaceState
@@ -47,7 +47,11 @@ def build_graph_view_model_for_uri(
     compare_to: str | Path | None = None,
     alignment: AlignmentMode = "auto",
 ) -> dict[str, Any]:
-    """Build graph JSON for a file URI or path using the same VM code as the LSP."""
+    """Build structural graph JSON using the same VM code as the LSP.
+
+    ``strict_signatures`` is retained for compatibility; graphs do not resolve
+    imported Python signatures. Use runtime validation for signature checks.
+    """
 
     def load(target: str | Path) -> dict[str, Any]:
         normalized_uri = _target_to_uri(target)
@@ -58,13 +62,12 @@ def build_graph_view_model_for_uri(
         return {
             "text": text,
             "uri": normalized_uri,
-            "index": index_document(text, normalized_uri),
+            "index": index_graph_source(text, normalized_uri),
             "ws": WorkspaceState(
                 root_uri=_path_to_uri(str(Path(path).parent)),
                 profiles=profiles or [],
                 set_overrides=set_overrides or {},
                 allow_missing_externals=allow_missing_externals,
-                strict_signatures=strict_signatures,
             ),
         }
 

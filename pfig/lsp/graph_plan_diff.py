@@ -22,7 +22,13 @@ from pfig.diff import (
     compiled_diff_bindings,
     match_bindings,
 )
-from pfig.execution import FreshProviderCall, ProviderMethodRef, ProviderRef, ProviderSpec
+from pfig.execution import (
+    FreshProviderCall,
+    ProviderMethodRef,
+    ProviderRef,
+    ProviderSpec,
+    PythonSymbol,
+)
 from pfig.lsp.analysis.resolver import _uri_to_path
 from pfig.lsp.graph_view_model import (
     FRESH_BASE_PORT,
@@ -67,7 +73,11 @@ def _same_callable(before: Any, after: Any) -> bool:
     # Attribute lookup can produce a new bound method for the same function and receiver.
     return before is after or (
         type(before) is type(after)
-        and (inspect.ismethod(before) or inspect.isbuiltin(before))
+        and (
+            isinstance(before, PythonSymbol)
+            or inspect.ismethod(before)
+            or inspect.isbuiltin(before)
+        )
         and before == after
     )
 
@@ -152,7 +162,9 @@ def _rejected_kwargs(before: Any, after: Any) -> set[str]:
     """Report old-only kwargs that the replacement's signature rules out."""
     if not isinstance(before, ProviderSpec) or not isinstance(after, ProviderSpec):
         return set()
-    if _same_callable(before.callable_obj, after.callable_obj):
+    if isinstance(after.callable_obj, PythonSymbol) or _same_callable(
+        before.callable_obj, after.callable_obj
+    ):
         return set()
     omitted = before.kwargs.keys() - after.kwargs.keys()
     if not omitted:

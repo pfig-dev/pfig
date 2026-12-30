@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+import importlib
 import json
 import sys
 import threading
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import quote
 
+import pytest
+
+from pfig import parse_pfig_source, validate_pfig
+from pfig.execution import ValidationError
 from pfig.vis import build_graph_view_model_for_uri, serve_graph
 
 
@@ -50,6 +56,97 @@ __entrypoint__ = @b
     assert payload["mode"] == "all"
     assert payload["supportsSourceReveal"] is False
     assert {"a", "b", "__entrypoint__"}.issubset({node["id"] for node in payload["nodes"]})
+
+
+def test_mnist_graph_api_without_project_dependencies(monkeypatch):
+    config = Path(__file__).resolve().parents[1] / "examples/mnist_mlp/main.pfig"
+    runtime_imports = []
+    original_import = importlib.import_module
+
+    def import_without_project_dependencies(name, *args, **kwargs):
+        if name.split(".")[0] in {"torch", "torchvision", "train"}:
+            runtime_imports.append(name)
+            raise ModuleNotFoundError(f"No module named '{name}'", name=name)
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(importlib, "import_module", import_without_project_dependencies)
+    server = serve_graph(config, open_browser=False)
+    try:
+        for mode in ("reachable", "all"):
+            with urllib.request.urlopen(f"{server.url}api/graph?mode={mode}", timeout=5) as res:
+                graph = json.load(res)
+            assert graph["ok"], graph.get("error")
+            assert graph["validation"] == "structural"
+            assert graph["mode"] == mode
+            assert graph["entrypoint"] == "__entrypoint__"
+            assert not graph["reachableUnavailable"]
+            nodes = {node["id"]: node for node in graph["nodes"]}
+            assert nodes["model"]["provider"]["callableFqn"] == "train.MLP"
+            assert nodes["dataset"]["provider"]["callableFqn"] == "torchvision.datasets.MNIST"
+            assert nodes["dataloader"]["provider"]["callableFqn"] == "torch.utils.data.DataLoader"
+            kwargs = {row["name"]: row for row in nodes["optimizer"]["provider"]["kwargs"]}
+            assert kwargs["optimizer_class"]["inlinePreview"] == "torch.optim.Adam"
+            epochs = nodes["consts/epochs"]
+            assert epochs["binding"]["valuePreview"] == "10"
+            assert epochs["sourceFileUri"] == config.with_name("consts.pfig").as_uri()
+            assert epochs["activeDefinition"]["uri"] == config.as_uri()
+            assert epochs["flags"]["isOverridden"]
+            assert nodes["train_loader"]["freshInstance"]["baseProviderId"] == "dataloader"
+            assert {
+                ("model", "trainer", "model"),
+                ("optimizer", "trainer", "optimizer"),
+                ("consts/epochs", "trainer", "epochs"),
+                ("trainer", "__entrypoint__", "__binding__"),
+            } <= {(e["source"], e["target"], e["targetPort"]) for e in graph["edges"]}
+    finally:
+        server.shutdown()
+
+    assert runtime_imports == []
+    with pytest.raises(ValidationError, match="No module named 'torch'"):
+        validate_pfig(parse_pfig_source(config.read_text()), filename=str(config))
+    assert runtime_imports == ["torch"]
+
+
+def test_graph_does_not_import_available_user_modules_or_evaluate_profiles(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(tmp_path))
+    imported = tmp_path / "imported"
+    constructed = tmp_path / "constructed"
+    (tmp_path / "graph_side_effect_fixture.py").write_text(
+        "from pathlib import Path\n"
+        f"Path({str(imported)!r}).touch()\n"
+        "def factory(**kwargs):\n"
+        f"    Path({str(constructed)!r}).touch()\n"
+    )
+    child = tmp_path / "child.pfig"
+    child.write_text("from graph_side_effect_fixture import factory\nbase = factory()\n")
+    config = tmp_path / "main.pfig"
+    config.write_text(
+        'include "child.pfig" as child\nexternal options\n'
+        "job = @child/base(options=@options)\n__entrypoint__ = @job.run\nunused = 1\n"
+    )
+    profile = tmp_path / "profile.pfig"
+    profile.write_text(
+        "from graph_side_effect_fixture import factory\noverride options = [factory()]\n"
+    )
+    for compare in (None, config):
+        graph = build_graph_view_model_for_uri(
+            config,
+            profiles=[str(profile)],
+            compare_to=compare,
+            mode="all" if compare else "reachable",
+        )
+        assert graph["ok"], graph.get("error")
+        nodes = {node["id"]: node for node in graph["nodes"]}
+        assert ("unused" in nodes) == bool(compare)
+        assert nodes["child/base"]["activeDefinition"]["uri"] == child.as_uri()
+        assert (
+            nodes["options"]["binding"]["valuePreview"] == "[graph_side_effect_fixture.factory()]"
+        )
+        if compare:
+            assert graph["diff"]["counts"] == {"added": 0, "modified": 0, "removed": 0}
+    assert "graph_side_effect_fixture" not in sys.modules
+    assert not imported.exists()
+    assert not constructed.exists()
 
 
 def test_serve_graph_reveal_forwards_to_callback(tmp_path):

@@ -1373,7 +1373,11 @@ def _add_viewer_options(parser: argparse.ArgumentParser) -> None:
         default=[],
         help="Load external overrides from profile file(s)",
     )
-    parser.add_argument("--strict", action="store_true", help="Treat warnings as errors")
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Accepted for compatibility; graphs do not validate imported Python signatures",
+    )
     parser.add_argument(
         "--allow-missing-externals",
         action="store_true",

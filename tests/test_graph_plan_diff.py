@@ -281,7 +281,8 @@ def test_callable_swap_distinguishes_rejected_and_removed_kwargs(tmp_path):
     vm = build_graph_view_model_for_uri(new, compare_to=old)
     assert vm["ok"]
     fields = {f["path"][0]: f for f in vm["diff"]["nodesById"]["p"]["fields"]}
-    assert fields["kwarg", "obsolete"]["notAccepted"]
+    # The graph deliberately doesn't resolve imported signatures, even stdlib ones.
+    assert not fields["kwarg", "obsolete"].get("notAccepted")
     assert fields["kwarg", "obsolete"]["before"]["preview"] == "2"
     assert not fields["kwarg", "rel_tol"].get("notAccepted")
     assert not fields["kwarg", "a"].get("notAccepted")
@@ -340,6 +341,53 @@ def test_compare_reports_compile_failure_by_side(tmp_path, bad_side):
     assert "diff" not in vm
 
 
+def test_compare_matches_symbolic_aliases_without_losing_wiring(tmp_path):
+    base = tmp_path / "base.pfig"
+    proposed = tmp_path / "proposed.pfig"
+    base.write_text(
+        "import absent_graph_pkg.models as models\n"
+        "x = models.Model()\ny = models.Trainer(model=@x, precision=models.FP16)\n"
+    )
+    imports = "from absent_graph_pkg.models import Model as M, Trainer, FP16\n"
+    same = "x = M()\ny = Trainer(model=@x, precision=FP16)\n"
+    proposed.write_text(imports + same)
+    vm = build_graph_view_model_for_uri(proposed, compare_to=base)
+    assert vm["ok"], vm.get("error")
+    assert vm["diff"]["counts"] == {"added": 0, "modified": 0, "removed": 0}
+    assert vm["diff"]["baseOnlyEdges"] == []
+
+    proposed.write_text(imports + same.replace("FP16)", "M.FP32)"))
+    vm = build_graph_view_model_for_uri(proposed, compare_to=base)
+    assert vm["diff"]["counts"] == {"added": 0, "modified": 1, "removed": 0}
+    assert vm["diff"]["baseOnlyEdges"] == []
+    (change,) = vm["diff"]["nodesById"]["y"]["fields"]
+    assert change["before"]["preview"] == "absent_graph_pkg.models.FP16"
+    assert change["after"]["preview"] == "absent_graph_pkg.models.Model.FP32"
+
+
+@pytest.mark.parametrize(
+    ("invalid", "message"),
+    [
+        ("x = (\n", "Unexpected end of input"),
+        ('include "missing.pfig" as missing\n', "not found"),
+        ("x = Unknown()\n", "Unknown Python symbol: Unknown"),
+        ("x = @missing\n", "Unknown binding: 'missing'"),
+        ("x = @y\ny = @x\n", "Dependency cycle"),
+        ("x = 1\ny = @x()\n", "non-provider value"),
+        ("x = 1\noverride missing = 2\n", "Override target 'missing' not found"),
+    ],
+)
+def test_structural_errors_are_visible_and_block_comparisons(tmp_path, invalid, message):
+    base, proposed = tmp_path / "base.pfig", tmp_path / "proposed.pfig"
+    base.write_text("x = 1\n")
+    proposed.write_text(invalid)
+    for compare in (None, base):
+        vm = build_graph_view_model_for_uri(proposed, compare_to=compare)
+        assert not vm["ok"]
+        assert message in vm["error"]
+        assert "diff" not in vm
+
+
 def test_shared_profile_and_set_inputs_and_missing_external_policy(tmp_path):
     base, proposed = tmp_path / "base.pfig", tmp_path / "proposed.pfig"
     config = "external device\nexternal workers\n"
@@ -365,6 +413,23 @@ def test_shared_profile_and_set_inputs_and_missing_external_policy(tmp_path):
     assert configured["ok"]
     assert configured["diff"]["counts"] == {"added": 0, "modified": 0, "removed": 0}
     assert not any(n["binding"]["externalMissing"] for n in configured["nodes"])
+
+
+def test_symbolic_profile_inputs_agree_across_aliases(tmp_path):
+    (tmp_path / "child.pfig").write_text("external input\n")
+    root = tmp_path / "root.pfig"
+    root.write_text('include "child.pfig" as left\ninclude "child.pfig" as right\n')
+    profile = tmp_path / "profile.pfig"
+    profile.write_text(
+        "import absent_profile_pkg as pkg\nfrom absent_profile_pkg import KEY\n"
+        "override left/input = {'value': pkg.KEY}\noverride right/input = {'value': KEY}\n"
+    )
+    vm = build_graph_view_model_for_uri(root, profiles=[str(profile)], compare_to=root)
+    assert vm["ok"], vm.get("error")
+    assert vm["diff"]["counts"] == {"added": 0, "modified": 0, "removed": 0}
+    assert {n["binding"]["valuePreview"] for n in vm["nodes"]} == {
+        "{'value': absent_profile_pkg.KEY}"
+    }
 
 
 def test_positional_deltas_do_not_mask_other_ir_fields():

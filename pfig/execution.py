@@ -29,6 +29,16 @@ logger = get_logger("execution")
 # These classes bridge between AST nodes and materialized objects
 
 
+@dataclass(frozen=True)
+class PythonSymbol:
+    """An import-qualified spelling, not a resolved Python object."""
+
+    qualified_name: str
+
+    def __str__(self) -> str:
+        return self.qualified_name
+
+
 @dataclass
 class ProviderSpec:
     """
@@ -36,7 +46,7 @@ class ProviderSpec:
     Corresponds to a CallExpr in the AST that defines how to build an object.
     """
 
-    callable_obj: Any  # Python callable (class or function)
+    callable_obj: Any  # Python callable, or PythonSymbol in a structural plan
     args: List[Any]  # Positional args (may contain other ProviderSpecs/refs)
     kwargs: Dict[str, Any]  # Keyword args
     missing_kwargs: List[str] = field(default_factory=list)
@@ -532,7 +542,8 @@ def _runtime_values_equal(left: Any, right: Any) -> bool:
     Builtin containers compare structurally, including cycles. Other Python
     objects (including container subclasses) compare only by identity.
     """
-    scalar_types = (type(None), str, int, float, bool, bytes)
+    # PythonSymbol is a frozen spelling used by inspection-only profile inputs.
+    scalar_types = (type(None), str, int, float, bool, bytes, PythonSymbol)
 
     def key(value):
         # Dictionary keys cannot contain cyclic builtin containers. Preserve key
@@ -704,8 +715,9 @@ class ASTCompiler:
         compile_bindings: bool = True,
         _include_graph: Dict[str, Set[str]] | None = None,
         defer_external_validation: bool = False,
+        symbolic_imports: bool = False,
     ):
-        self.import_table: Dict[str, Any] = {}  # Python imports
+        self.import_table: Dict[str, Any] = {}  # Python imports or symbolic names
         self.providers: Dict[str, ProviderSpec] = {}  # Provider definitions
         self.values: Dict[str, Any] = {}  # Simple values
         self.runtime_layers = (
@@ -740,9 +752,10 @@ class ASTCompiler:
         # Target-bearing callers check inputs only after planning the effective graph.
         self.defer_external_validation = defer_external_validation
         # When bundling / file discovery, we do NOT want to import Python modules
-        # or compile bindings (which requires imports and can trigger runtime-override checks).
+        # or compile bindings (which can trigger runtime-override checks).
         self.resolve_imports = resolve_imports
         self.compile_bindings = compile_bindings
+        self.symbolic_imports = symbolic_imports
 
         self.validation_issues: List[ValidationIssue] = []  # Collected validation issues
         self._used_include_aliases: Set[str] = set()  # Aliases used by includes in this file
@@ -789,7 +802,7 @@ class ASTCompiler:
         logger.debug("Starting compilation of pfig file")
 
         # Process imports first
-        if self.resolve_imports:
+        if self.resolve_imports or self.symbolic_imports:
             import_stmts = list(ast_file.imports())
             if import_stmts:
                 logger.debug(f"Processing {len(import_stmts)} import statements")
@@ -938,6 +951,20 @@ class ASTCompiler:
 
     def process_import(self, import_stmt: Union[ImportStmt, FromImportStmt]):
         """Process import statements and populate import table."""
+        if self.symbolic_imports:
+            if import_stmt.module is None:
+                raise ExecutionError("Import statement missing module name")
+            if isinstance(import_stmt, ImportStmt):
+                # Match runtime compilation's local name for unaliased dotted imports.
+                name = import_stmt.alias or import_stmt.module.split(".")[0]
+                self.import_table[name] = PythonSymbol(import_stmt.module)
+            else:
+                for item in import_stmt.names:
+                    self.import_table[item.alias or item.name] = PythonSymbol(
+                        f"{import_stmt.module}.{item.name}"
+                    )
+            return
+
         import importlib
 
         try:
@@ -1168,6 +1195,7 @@ class ASTCompiler:
                     resolve_imports=self.resolve_imports,
                     compile_bindings=self.compile_bindings,
                     _include_graph=self._include_graph,  # Share include graph
+                    symbolic_imports=self.symbolic_imports,
                 )
                 included_data = include_compiler.compile_file(include_ast)
                 self.loaded_files[include_path_str] = included_data
@@ -1531,6 +1559,13 @@ class ASTCompiler:
 
         logger.debug(f"Profile validation passed: {len(self.values)} overrides provided")
 
+    def _import_attributes(self, obj: Any, attrs: Sequence[str]) -> Any:
+        if self.symbolic_imports and isinstance(obj, PythonSymbol):
+            return PythonSymbol(".".join((obj.qualified_name, *attrs)))
+        for attr in attrs:
+            obj = getattr(obj, attr)
+        return obj
+
     def compile_expr(self, expr: Expr) -> Any:
         """Compile an expression AST node into executable form."""
 
@@ -1569,8 +1604,7 @@ class ASTCompiler:
                             callable_obj = self.import_table[module_name]
                             # Follow the attribute chain
                             try:
-                                for attr_name in parts[1:]:
-                                    callable_obj = getattr(callable_obj, attr_name)
+                                callable_obj = self._import_attributes(callable_obj, parts[1:])
                             except AttributeError as e:
                                 raise ExecutionError(f"Unknown attribute: {e}") from e
                         else:
@@ -1582,6 +1616,9 @@ class ASTCompiler:
                         else:
                             raise ExecutionError(f"Unknown import: {full_name}")
                 compiled_kwargs = {k: self.compile_expr(v) for k, v in expr.kwargs.items()}
+
+                if self.symbolic_imports and isinstance(callable_obj, PythonSymbol):
+                    return ProviderSpec(callable_obj, [], compiled_kwargs, position=expr.position)
 
                 # Handle special builtin constructors that need positional args
                 if (
@@ -1697,9 +1734,7 @@ class ASTCompiler:
                 if module_name in self.import_table:
                     obj = self.import_table[module_name]
                     try:
-                        for attr_name in parts[1:]:
-                            obj = getattr(obj, attr_name)
-                        return obj
+                        return self._import_attributes(obj, parts[1:])
                     except AttributeError as e:
                         raise ExecutionError(f"Unknown attribute: {e}") from e
 
@@ -2522,12 +2557,17 @@ def _profile_override_hint(
 def _load_runtime_layers(
     externals: Dict[str, Any] | None = None,
     profile_paths: Sequence[str | Path | ProfileSpec] | None = None,
+    *,
+    symbolic_imports: bool = False,
 ) -> list[RuntimeInputLayer]:
     """Load ordered profiles followed by API/CLI inputs, without merging paths."""
     layers = []
     for entry in profile_paths or ():
         spec = entry if isinstance(entry, ProfileSpec) else ProfileSpec(path=Path(entry))
-        values, _file_origins = load_profile(path=spec.path)
+        if symbolic_imports:
+            values, _file_origins = _load_profile(spec.path, symbolic_imports=True)
+        else:
+            values, _file_origins = load_profile(path=spec.path)
         if spec.prefix:
             prefix = "/".join(spec.prefix) + "/"
             values = {prefix + path: value for path, value in values.items()}
@@ -2723,14 +2763,68 @@ def compile_pfig(
         the list.
     """
     logger.info("Compiling pfig config (no entrypoint required)")
+    return _compile_rootless(
+        ast_file,
+        filename,
+        _load_runtime_layers(externals, profile_paths),
+        strict=strict,
+        allow_missing_externals=allow_missing_externals,
+    )
 
-    runtime_layers = _load_runtime_layers(externals, profile_paths)
 
+def compile_pfig_structure(
+    ast_file: PFigFile,
+    filename: str | None = None,
+    externals: Dict[str, Any] | None = None,
+    profile_paths: Sequence[str | Path | ProfileSpec] | None = None,
+    allow_missing_externals: bool = False,
+) -> Tuple[Dict[str, Any], List[ValidationIssue]]:
+    """Compile an inspection plan, not an executable or runtime-validated config.
+
+    Uses the same composition and reference rules as runtime compilation, but
+    does not import Python symbols or evaluate profile recipes.
+    """
+    compiled, issues = _compile_rootless(
+        ast_file,
+        filename,
+        _load_runtime_layers(externals, profile_paths, symbolic_imports=True),
+        allow_missing_externals=allow_missing_externals,
+        symbolic_imports=True,
+    )
+    if compiled:
+        # Check that fresh references can actually resolve to recipes (including
+        # after overrides), even if they are outside the entrypoint's scope.
+        bindings = {**compiled["providers"], **compiled["values"]}
+        for name, value in bindings.items():
+            try:
+                get_dependencies(value, compiled)
+            except ExecutionError as exc:
+                issues.append(
+                    ValidationIssue(
+                        code="invalid_recipe",
+                        message=f"{name}: {exc}",
+                        binding=name,
+                        position=getattr(value, "position", None),
+                    )
+                )
+    return compiled, issues
+
+
+def _compile_rootless(
+    ast_file: PFigFile,
+    filename: str | None,
+    runtime_layers: Sequence[RuntimeInputLayer],
+    *,
+    strict: bool = False,
+    allow_missing_externals: bool = False,
+    symbolic_imports: bool = False,
+) -> Tuple[Dict[str, Any], List[ValidationIssue]]:
     compiler = ASTCompiler(
         base_path=filename,
         runtime_layers=runtime_layers,
         strict=strict,
         allow_missing_externals=allow_missing_externals,
+        symbolic_imports=symbolic_imports,
     )
 
     issues: List[ValidationIssue] = []
@@ -3497,6 +3591,25 @@ def load_profile(
         - file_origins: Dictionary mapping absolute paths to IncludeResolution
           for all files included by the profile (for bundling)
     """
+    return _load_profile(path)
+
+
+def _profile_preview_value(value: Any) -> Any:
+    """Unwrap literal inputs while retaining unevaluated symbolic expressions."""
+    if isinstance(value, LiteralValue):
+        return value.value
+    if isinstance(value, list):
+        return [_profile_preview_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_profile_preview_value(item) for item in value)
+    if isinstance(value, dict):
+        return {key: _profile_preview_value(item) for key, item in value.items()}
+    return value
+
+
+def _load_profile(
+    path: str | Path, *, symbolic_imports: bool = False
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     logger.info(f"Loading profile: {path}")
 
     try:
@@ -3514,15 +3627,29 @@ def load_profile(
         # Simple approach: compile the profile and extract all values
         # Note: We skip external validation during profile loading since externals
         # are declared in the main config, not the profile
-        compiler = ASTCompiler(is_profile=True, base_path=resolved_path)
+        compiler = ASTCompiler(
+            is_profile=True, base_path=resolved_path, symbolic_imports=symbolic_imports
+        )
         compiled_profile = compiler.compile_file(profile_ast)
         compiler.raise_if_validation_issues()
 
-        materializer = Materializer()
-        profile_bindings = {
-            name: materializer.materialize_value(value)
-            for name, value in compiled_profile["values"].items()
-        }
+        values = compiled_profile["values"]
+        if symbolic_imports:
+            # Runtime profiles have no shared-binding context; do not reinterpret
+            # their references as wiring into the graph being inspected.
+            for name, value in values.items():
+                if refs := get_dependencies(value):
+                    raise ExecutionError(
+                        f"Profile override '{name}' references binding '{refs[0]}'"
+                    )
+            profile_bindings = {
+                name: _profile_preview_value(value) for name, value in values.items()
+            }
+        else:
+            materializer = Materializer()
+            profile_bindings = {
+                name: materializer.materialize_value(value) for name, value in values.items()
+            }
 
         file_origins = compiler.file_origins
 

@@ -36,7 +36,7 @@ from pfig.lsp.analysis.resolver import (
     load_index_for_uri,
     resolve_includes,
 )
-from pfig.lsp.graph_view_model import build_graph_view_model
+from pfig.lsp.graph_view_model import build_graph_view_model, index_graph_source
 
 logger = logging.getLogger(__name__)
 
@@ -586,14 +586,11 @@ def create_server() -> PfigLanguageServer:
                 canon_uri = _path_to_uri(str(Path(path_str).resolve()))
             except OSError:
                 canon_uri = uri
-            from pfig.lsp.analysis.pfig_adapter import index_document
-
-            idx = index_document(text, canon_uri)
             return build_graph_view_model(
                 text=text,
                 uri=canon_uri,
                 ws=ws,
-                index=idx,
+                index=index_graph_source(text, canon_uri),
                 mode=mode,
             )
 

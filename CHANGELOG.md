@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The graph viewer and graph comparisons no longer import the configuration's Python dependencies. Use `pfig validate` to check runtime imports and signatures.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added
