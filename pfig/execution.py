@@ -34,6 +34,7 @@ class PythonSymbol:
     """An import-qualified spelling, not a resolved Python object."""
 
     qualified_name: str
+    module_path: str = field(compare=False, repr=False)  # Provenance for optional graph diagnostics
 
     def __str__(self) -> str:
         return self.qualified_name
@@ -785,6 +786,7 @@ class ASTCompiler:
         self.resolve_imports = resolve_imports
         self.compile_bindings = compile_bindings
         self.symbolic_imports = symbolic_imports
+        self._symbolic_module_paths: set[str] = set()
 
         self.validation_issues: List[ValidationIssue] = []  # Collected validation issues
         self._used_include_aliases: Set[str] = set()  # Aliases used by includes in this file
@@ -993,7 +995,8 @@ class ASTCompiler:
                 # binds the submodule itself, even if the alias happens to be `a`.
                 bound_path = module_path if import_stmt.alias else root
                 if self.symbolic_imports:
-                    self.import_table[name] = PythonSymbol(bound_path)
+                    self._symbolic_module_paths.add(module_path)
+                    self.import_table[name] = PythonSymbol(bound_path, bound_path)
                 else:
                     logger.debug(f"Importing module: {module_path}")
                     module = importlib.import_module(module_path)
@@ -1006,9 +1009,10 @@ class ASTCompiler:
                 if module_path is None:
                     raise ExecutionError("From import statement missing module name")
                 if self.symbolic_imports:
+                    self._symbolic_module_paths.add(module_path)
                     for item in import_stmt.names:
                         self.import_table[item.alias or item.name] = PythonSymbol(
-                            f"{module_path}.{item.name}"
+                            f"{module_path}.{item.name}", module_path
                         )
                 else:
                     logger.debug(
@@ -1595,7 +1599,15 @@ class ASTCompiler:
 
     def _import_attributes(self, obj: Any, attrs: Sequence[str]) -> Any:
         if self.symbolic_imports and isinstance(obj, PythonSymbol):
-            return PythonSymbol(".".join((obj.qualified_name, *attrs)))
+            qualified_name = ".".join((obj.qualified_name, *attrs))
+            # Only probe a suffix as a module if an import actually declares it;
+            # otherwise it could be an arbitrary Python attribute or class member.
+            module = qualified_name
+            while len(module) > len(obj.module_path):
+                if module in self._symbolic_module_paths:
+                    return PythonSymbol(qualified_name, module)
+                module = module.rpartition(".")[0]
+            return PythonSymbol(qualified_name, obj.module_path)
         for attr in attrs:
             obj = getattr(obj, attr)
         return obj

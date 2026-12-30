@@ -551,6 +551,52 @@
 
 .pfig-provider-callable { font-family: monospace; }
 
+.pfig-provider-callable-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pfig-provider-callable-row .clickable-callable { cursor: pointer; }
+.binding-node:not(.pfig-provider-collapsed) .pfig-provider-callable-row .pfig-provider-callable {
+  white-space: normal;
+}
+
+.pfig-missing-module {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 16px;
+  color: #945a00;
+  position: relative;
+  cursor: help;
+}
+
+.pfig-graph-root--dark .pfig-missing-module { color: #ffbe55; }
+.pfig-missing-module:focus-visible { outline: 1px solid currentColor; }
+
+.pfig-missing-module-tooltip {
+  display: none;
+  position: absolute;
+  inset-block-end: calc(100% + 4px);
+  inset-inline-end: 0;
+  width: max-content;
+  max-width: 200px;
+  overflow-wrap: anywhere;
+  padding: 5px 7px;
+  border: 1px solid var(--pfig-divider);
+  border-radius: 4px;
+  background: var(--pfig-body-bg);
+  color: var(--pfig-fg);
+  font: 11px/1.4 system-ui, sans-serif;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.pfig-missing-module:hover .pfig-missing-module-tooltip,
+.pfig-missing-module:focus .pfig-missing-module-tooltip { display: block; }
+
 .pfig-outgoing-path-row {
   position: relative;
   display: flex;

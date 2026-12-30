@@ -32,6 +32,12 @@ rather than resolved Python objects. A successful graph does not mean the config
 will run: use [`pfig validate`](#validate) with the project's dependencies installed
 to check imports and Python signatures.
 
+An amber warning icon beside a provider means its declared module was not
+found on the viewer's Python path. Hover or focus the icon to see the module
+name. The lookup does not import modules or run custom import hooks; when it
+can't tell, it leaves the card unmarked. No icon does not guarantee that an
+import or callable will work, and warnings do not affect graph comparisons.
+
 Show every binding instead of only bindings reachable from `__entrypoint__`:
 
 ```bash

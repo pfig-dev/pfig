@@ -107,6 +107,51 @@ def test_mnist_graph_api_without_project_dependencies(monkeypatch):
     assert runtime_imports == ["torch"]
 
 
+def test_missing_module_hint_is_import_free_and_does_not_affect_diffs(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(tmp_path))
+    package = tmp_path / "graph_probe_namespace"
+    package.mkdir()
+    (package / "found.py").write_text('raise RuntimeError("The viewer must not import me")\n')
+    config = tmp_path / "main.pfig"
+    config.write_text(
+        "import graph_probe_namespace.found as found\n"
+        "import graph_probe_namespace.missing\n"
+        "from graph_probe_absent.sub import Factory\n"
+        "available = found.Unchecked()\n"
+        "absent = graph_probe_namespace.missing.Factory()\n"
+        "nested = found.Unchecked(arg=Factory())\n"
+        "builtin = dict()\n"
+    )
+    graph = build_graph_view_model_for_uri(config, compare_to=config)
+    assert graph["ok"], graph.get("error")
+    nodes = {node["id"]: node for node in graph["nodes"]}
+    assert "missingModule" not in nodes["available"]["provider"]
+    assert "missingModule" not in nodes["builtin"]["provider"]
+    assert nodes["absent"]["provider"]["missingModule"] == "graph_probe_namespace.missing"
+    (inline,) = [node for node in nodes.values() if node["kind"] == "inline_provider"]
+    assert inline["provider"]["missingModule"] == "graph_probe_absent.sub"
+    assert graph["diff"]["counts"] == {"added": 0, "modified": 0, "removed": 0}
+
+    (package / "missing.py").touch()
+    refreshed = build_graph_view_model_for_uri(config, compare_to=config)
+    absent = next(node for node in refreshed["nodes"] if node["id"] == "absent")
+    assert "missingModule" not in absent["provider"]
+    assert refreshed["diff"]["counts"] == graph["diff"]["counts"]
+    assert not any(name.startswith("graph_probe_") for name in sys.modules)
+
+
+def test_module_hint_provenance_does_not_change_symbolic_diffs(tmp_path):
+    base = tmp_path / "base.pfig"
+    proposed = tmp_path / "proposed.pfig"
+    body = "provider = lib.Factory(cfg={lib.KEY: 1})\n"
+    base.write_text("from graph_probe_absent import sub as lib\n" + body)
+    proposed.write_text("import graph_probe_absent.sub as lib\n" + body)
+    graph = build_graph_view_model_for_uri(proposed, compare_to=base)
+    assert graph["ok"], graph.get("error")
+    assert graph["diff"]["counts"] == {"added": 0, "modified": 0, "removed": 0}
+    assert graph["nodes"][0]["provider"]["missingModule"] == "graph_probe_absent.sub"
+
+
 def test_graph_does_not_import_available_user_modules_or_evaluate_profiles(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(tmp_path))
     imported = tmp_path / "imported"

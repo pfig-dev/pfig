@@ -17,6 +17,20 @@ const STATUS_LABEL: Record<DiffStatus, string> = { added: "+ Added", modified: "
 
 const PATH_ALIAS_TRUNC = 36;
 
+function MissingModuleWarning({ module }: { module: string }) {
+  const message = `${module}: Module not found in the viewer’s Python environment`;
+  return (
+    <span className="pfig-missing-module nodrag nopan" role="img" aria-label={message}
+      tabIndex={0} onClick={(event) => event.stopPropagation()}>
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor"
+        strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M8 2 15 14H1L8 2Zm0 4v3.5m0 2v.1" />
+      </svg>
+      <span className="pfig-missing-module-tooltip" aria-hidden="true">{message}</span>
+    </span>
+  );
+}
+
 /** Qualified path shown on value cards and in output-port tooltips. */
 function qualifiedOutgoingPath(n: GraphNodeVM): string {
   return n.primaryPathId ?? n.id;
@@ -407,6 +421,15 @@ export const BindingNode = memo(function BindingNode({
     </div>
   ));
 
+  const providerCallable = n.provider && (
+    <div className="pfig-provider-callable-row">
+      <div className="pfig-provider-callable clickable-callable pfig-wrap-preview" title={n.provider.callableFqn}>
+        {shownCallable ? <BindingFieldDelta field={shownCallable} /> : n.provider.callableName}
+      </div>
+      {n.provider.missingModule ? <MissingModuleWarning module={n.provider.missingModule} /> : null}
+    </div>
+  );
+
   if (collapsible && n.kwargsCollapsed) {
     const rows = fi ? overlayKwargs : kw;
     const changedPorts = changedArgumentPorts(n);
@@ -439,11 +462,7 @@ export const BindingNode = memo(function BindingNode({
               </div>
             )}
           </div>
-        ) : (
-          <div className="pfig-provider-callable" title={n.provider?.callableFqn}>
-            {shownCallable ? <BindingFieldDelta field={shownCallable} /> : n.provider?.callableName}
-          </div>
-        )}
+        ) : providerCallable}
         {shownRows.length > 0 ? (
           <div className="pfig-collapsed-changes">{shownRows.map((k) => argumentRow(k, Boolean(fi)))}</div>
         ) : null}
@@ -507,15 +526,7 @@ export const BindingNode = memo(function BindingNode({
         <>
           {/* A child margin would collapse in the viewer but stay inside the fixed-height export clone. */}
           <div onPointerEnter={setSourceHover} style={{ marginBottom: n.provider ? 6 : undefined }}>
-            {n.provider ? (
-              <div
-                style={{ fontFamily: "monospace", cursor: "pointer" }}
-                className="clickable-callable pfig-wrap-preview"
-                title={n.provider.callableFqn}
-              >
-                {shownCallable ? <BindingFieldDelta field={shownCallable} /> : n.provider.callableName}
-              </div>
-            ) : null}
+            {providerCallable}
           </div>
 
       {n.collection?.slots?.length ? (

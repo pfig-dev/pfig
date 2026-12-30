@@ -99,6 +99,8 @@ export interface GraphNodeVM {
   provider: {
     callableName: string;
     callableFqn: string;
+    /** Declared module not found by the viewer's Python-path lookup. Not a validation result. */
+    missingModule?: string;
     kwargs: KwargVM[];
   } | null;
   freshInstance: FreshInstanceVM | null;

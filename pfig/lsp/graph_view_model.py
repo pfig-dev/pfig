@@ -15,6 +15,7 @@ from lsprotocol.types import DiagnosticSeverity
 
 from pfig.lsp.analysis.pfig_validator import _is_profile_only, validate_with_pfig
 from pfig.lsp.analysis.resolver import _path_to_uri, _uri_to_path, resolve_includes
+from pfig.lsp.module_discovery import ModuleDiscovery
 from pfig.lsp.state import DocumentIndex, WorkspaceState
 
 logger = logging.getLogger(__name__)
@@ -984,6 +985,7 @@ def render_graph_view_model(
         ProviderMethodRef,
         ProviderRef,
         ProviderSpec,
+        PythonSymbol,
         find_reachable_bindings,
         get_dependencies,
         resolve_entrypoint,
@@ -1086,6 +1088,20 @@ def render_graph_view_model(
                 "refKind": ref_kind,
             }
         )
+
+    discovery = ModuleDiscovery()
+
+    def provider_payload(spec: ProviderSpec, kwargs: list[dict[str, Any]]) -> dict[str, Any]:
+        symbol = spec.callable_obj
+        qualified_name = _callable_fqn(symbol)
+        payload = {
+            "callableName": qualified_name.rsplit(".", 1)[-1],
+            "callableFqn": qualified_name,
+            "kwargs": kwargs,
+        }
+        if isinstance(symbol, PythonSymbol) and discovery.is_missing(symbol.module_path):
+            payload["missingModule"] = symbol.module_path
+        return payload
 
     def provider_inputs(spec: ProviderSpec) -> list[tuple[str, Any]]:
         positional = [(f"#{i + 1}", v) for i, v in enumerate(spec.args)] if comparison else []
@@ -1409,11 +1425,7 @@ def render_graph_view_model(
                     "bindingName": bind_label,
                     "namespace": ("/".join(name.split("/")[:-1]) if "/" in name else None),
                     "kind": "provider",
-                    "provider": {
-                        "callableName": _callable_fqn(spec.callable_obj).split(".")[-1],
-                        "callableFqn": _callable_fqn(spec.callable_obj),
-                        "kwargs": kw_entries,
-                    },
+                    "provider": provider_payload(spec, kw_entries),
                     "freshInstance": None,
                     "binding": None,
                     **source_meta,
@@ -1646,11 +1658,7 @@ def render_graph_view_model(
                 "bindingName": "<inline>",
                 "namespace": None,
                 "kind": "inline_provider",
-                "provider": {
-                    "callableName": _callable_fqn(spec_obj.callable_obj).split(".")[-1],
-                    "callableFqn": _callable_fqn(spec_obj.callable_obj),
-                    "kwargs": kw_entries_il,
-                },
+                "provider": provider_payload(spec_obj, kw_entries_il),
                 "freshInstance": None,
                 "binding": None,
                 "activeDefinition": ad_il,
