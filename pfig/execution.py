@@ -998,11 +998,8 @@ class ASTCompiler:
             if isinstance(import_stmt, ImportStmt):
                 if module_path is None:
                     raise ExecutionError("Import statement missing module name")
-                root = module_path.partition(".")[0]
-                name = import_stmt.alias or root
-                # Like Python, `import a.b` loads a.b but binds a. An explicit alias
-                # binds the submodule itself, even if the alias happens to be `a`.
-                bound_path = module_path if import_stmt.alias else root
+                bound_path = import_stmt.bound_module
+                name = import_stmt.alias or bound_path
                 if self.symbolic_imports:
                     self._symbolic_module_paths.add(module_path)
                     self.import_table[name] = PythonSymbol(bound_path, bound_path)

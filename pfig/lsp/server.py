@@ -369,9 +369,15 @@ def create_server() -> PfigLanguageServer:
                 return location
 
         if node.kind == "import":
+            # The import declaration names the loaded module, not its local binding.
+            binding = doc.index.imports.get(node.name)
+            if binding is not None and binding.bound_module is not None:
+                symbol, imports = binding.module, {}
+            else:
+                symbol, imports = node.name, doc.index.imports
             location = server.python_resolver.goto_definition(
-                node.name,
-                doc.index.imports,
+                symbol,
+                imports,
                 server.workspace_state.use_runtime_imports,
             )
             if location:

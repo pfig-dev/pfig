@@ -5,8 +5,10 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
 from lsprotocol.types import Position, Range
 
+from pfig.lsp.analysis.pfig_adapter import index_document
 from pfig.lsp.analysis.python_resolver import PythonResolver
 from pfig.lsp.state import ImportBinding
 
@@ -51,6 +53,26 @@ class TestGotoDefinition:
         loc = resolver.goto_definition("sample_function", imports, use_runtime=True)
         assert loc is not None
         assert "sample_module" in loc.uri
+
+
+@pytest.mark.parametrize(
+    ("statement", "callee", "local_name"),
+    [
+        ("import email.utils", "email.utils.formataddr", "email"),
+        ("import email.utils as utils", "utils.formataddr", "utils"),
+        ("import email.utils as email", "email.formataddr", "email"),
+    ],
+)
+def test_indexed_dotted_imports_resolve_callee(statement, callee, local_name):
+    index = index_document(f"{statement}\nx = {callee}()\n", "file:///config.pfig")
+    assert index.imports[local_name].module == "email.utils"
+
+    resolver = PythonResolver()
+    location = resolver.goto_definition(callee, index.imports, use_runtime=True)
+    assert location is not None and location.uri.endswith("/email/utils.py")
+    signature = resolver.get_signature(callee, index.imports)
+    assert signature and "formataddr" in signature.label
+    assert "charset" in resolver.get_callable_params(callee, index.imports)
 
 
 class TestHoverInfo:

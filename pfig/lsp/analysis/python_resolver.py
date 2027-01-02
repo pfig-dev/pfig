@@ -76,7 +76,7 @@ class PythonResolver:
             if imp.imported_name:
                 base = f"{imp.module}.{imp.imported_name}"
             else:
-                base = imp.module
+                base = imp.bound_module or imp.module
             if len(parts) > 1:
                 return f"{base}.{'.'.join(parts[1:])}"
             return base
