@@ -32,6 +32,11 @@ class ImportStmt(ASTNode):
     module_position: Optional[Position] = None  # For LSP (span of module path)
     alias_position: Optional[Position] = None  # For LSP (when "as alias" present)
 
+    @property
+    def bound_module(self) -> str:
+        """Module visible at the local name, not necessarily the one loaded."""
+        return self.module if self.alias else self.module.partition(".")[0]
+
 
 @dataclass
 class FromImportStmt(ASTNode):

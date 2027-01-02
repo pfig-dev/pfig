@@ -281,7 +281,8 @@ def test_callable_swap_distinguishes_rejected_and_removed_kwargs(tmp_path):
     vm = build_graph_view_model_for_uri(new, compare_to=old)
     assert vm["ok"]
     fields = {f["path"][0]: f for f in vm["diff"]["nodesById"]["p"]["fields"]}
-    assert fields["kwarg", "obsolete"]["notAccepted"]
+    # The graph deliberately doesn't resolve imported signatures, even stdlib ones.
+    assert not fields["kwarg", "obsolete"].get("notAccepted")
     assert fields["kwarg", "obsolete"]["before"]["preview"] == "2"
     assert not fields["kwarg", "rel_tol"].get("notAccepted")
     assert not fields["kwarg", "a"].get("notAccepted")
@@ -340,6 +341,145 @@ def test_compare_reports_compile_failure_by_side(tmp_path, bad_side):
     assert "diff" not in vm
 
 
+def test_compare_normalizes_unaliased_dotted_imports(tmp_path):
+    base = tmp_path / "base.pfig"
+    proposed = tmp_path / "proposed.pfig"
+    base.write_text(
+        "import absent_graph_pkg.models\n"
+        "model = absent_graph_pkg.models.Model(dtype=absent_graph_pkg.models.FP16)\n"
+    )
+    proposed.write_text(
+        "import absent_graph_pkg.models as models\nmodel = models.Model(dtype=models.FP16)\n"
+    )
+    vm = build_graph_view_model_for_uri(proposed, compare_to=base)
+    assert vm["ok"], vm.get("error")
+    assert vm["diff"]["counts"] == {"added": 0, "modified": 0, "removed": 0}
+    original = build_graph_view_model_for_uri(base)
+    (model,) = original["nodes"]
+    assert model["provider"]["callableFqn"] == "absent_graph_pkg.models.Model"
+    (dtype,) = model["provider"]["kwargs"]
+    assert dtype["inlinePreview"] == "absent_graph_pkg.models.FP16"
+
+
+@pytest.mark.parametrize(
+    ("statement", "name"),
+    [("from builtins import dict as D", "D"), ("import builtins as b", "b.dict")],
+)
+def test_compare_normalizes_explicit_builtin_imports(tmp_path, statement, name):
+    base = tmp_path / "base.pfig"
+    proposed = tmp_path / "proposed.pfig"
+    base.write_text("x = dict(factory=dict)\n")
+    proposed.write_text(f"{statement}\nx = {name}(factory={name})\n")
+    for before, after in ((base, proposed), (proposed, base)):
+        vm = build_graph_view_model_for_uri(after, compare_to=before)
+        assert vm["ok"], vm.get("error")
+        assert vm["diff"]["counts"] == {"added": 0, "modified": 0, "removed": 0}
+
+    proposed.write_text("from unavailable_graph_module import dict\nx = dict(factory=dict)\n")
+    vm = build_graph_view_model_for_uri(proposed, compare_to=base)
+    assert vm["diff"]["counts"] == {"added": 0, "modified": 1, "removed": 0}
+    assert [field["path"][0] for field in vm["diff"]["nodesById"]["x"]["fields"]] == [
+        ("callable", ""),
+        ("kwarg", "factory"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("statement", "name"),
+    [("from builtins import dict as D", "D"), ("import builtins as b", "b.dict")],
+)
+def test_compare_normalizes_explicit_builtin_dictionary_keys(tmp_path, statement, name):
+    base = tmp_path / "base.pfig"
+    proposed = tmp_path / "proposed.pfig"
+    base.write_text("source = 1\nx = {dict: 1}\ny = dict(cfg={dict: @source})\n")
+    proposed.write_text(
+        f"{statement}\nsource = 1\nx = {{{name}: 1}}\ny = dict(cfg={{{name}: @source}})\n"
+    )
+
+    for before, after in ((base, proposed), (proposed, base)):
+        vm = build_graph_view_model_for_uri(after, compare_to=before)
+        assert vm["ok"], vm.get("error")
+        assert vm["diff"]["counts"] == {"added": 0, "modified": 0, "removed": 0}
+        assert vm["diff"]["baseOnlyEdges"] == []
+
+    proposed.write_text("from unavailable_graph_module import dict as D\nx = {D: 1}\n")
+    base.write_text("x = {dict: 1}\n")
+    vm = build_graph_view_model_for_uri(proposed, compare_to=base)
+    assert vm["ok"], vm.get("error")
+    assert vm["diff"]["counts"] == {"added": 0, "modified": 1, "removed": 0}
+
+
+def test_compare_matches_symbolic_aliases_without_losing_wiring(tmp_path):
+    base = tmp_path / "base.pfig"
+    proposed = tmp_path / "proposed.pfig"
+    base.write_text(
+        "import absent_graph_pkg.models as models\n"
+        "x = models.Model()\ny = models.Trainer(model=@x, precision=models.FP16)\n"
+    )
+    imports = "from absent_graph_pkg.models import Model as M, Trainer, FP16\n"
+    same = "x = M()\ny = Trainer(model=@x, precision=FP16)\n"
+    proposed.write_text(imports + same)
+    vm = build_graph_view_model_for_uri(proposed, compare_to=base)
+    assert vm["ok"], vm.get("error")
+    assert vm["diff"]["counts"] == {"added": 0, "modified": 0, "removed": 0}
+    assert vm["diff"]["baseOnlyEdges"] == []
+
+    proposed.write_text(imports + same.replace("FP16)", "M.FP32)"))
+    vm = build_graph_view_model_for_uri(proposed, compare_to=base)
+    assert vm["diff"]["counts"] == {"added": 0, "modified": 1, "removed": 0}
+    assert vm["diff"]["baseOnlyEdges"] == []
+    (change,) = vm["diff"]["nodesById"]["y"]["fields"]
+    assert change["before"]["preview"] == "absent_graph_pkg.models.FP16"
+    assert change["after"]["preview"] == "absent_graph_pkg.models.Model.FP32"
+
+
+@pytest.mark.parametrize(
+    ("invalid", "message"),
+    [
+        ("x = (\n", "Unexpected end of input"),
+        ('include "missing.pfig" as missing\n', "not found"),
+        ("x = Unknown()\n", "Unknown Python symbol: Unknown"),
+        ("x = @missing\n", "Unknown binding: 'missing'"),
+        ("x = @y\ny = @x\n", "Dependency cycle"),
+        ("x = 1\ny = @x()\n", "non-provider value"),
+        ("x = 1\noverride missing = 2\n", "Override target 'missing' not found"),
+    ],
+)
+def test_structural_errors_are_visible_and_block_comparisons(tmp_path, invalid, message):
+    base, proposed = tmp_path / "base.pfig", tmp_path / "proposed.pfig"
+    base.write_text("x = 1\n")
+    proposed.write_text(invalid)
+    for compare in (None, base):
+        vm = build_graph_view_model_for_uri(proposed, compare_to=compare)
+        assert not vm["ok"]
+        assert message in vm["error"]
+        assert "diff" not in vm
+
+
+def test_structural_validation_does_not_expand_unreachable_fresh_recipes(tmp_path, monkeypatch):
+    from pfig import execution
+
+    config = tmp_path / "config.pfig"
+    depth = 12
+    config.write_text(
+        "p0 = dict()\n"
+        + "".join(f"p{i} = dict(a=@p{i - 1}(), b=@p{i - 1}())\n" for i in range(1, depth + 1))
+        + "__entrypoint__ = dict()\n"
+    )
+    resolve = execution.resolve_fresh_recipe
+    calls = []
+
+    def track_resolution(call, compiled):
+        calls.append(call.provider_name)
+        return resolve(call, compiled)
+
+    monkeypatch.setattr(execution, "resolve_fresh_recipe", track_resolution)
+    vm = build_graph_view_model_for_uri(config, mode="reachable")
+    assert vm["ok"], vm.get("error")
+    assert [node["id"] for node in vm["nodes"]] == ["__entrypoint__"]
+    assert sorted(calls) == sorted(f"p{i}" for i in range(depth) for _ in range(2))
+
+
 def test_shared_profile_and_set_inputs_and_missing_external_policy(tmp_path):
     base, proposed = tmp_path / "base.pfig", tmp_path / "proposed.pfig"
     config = "external device\nexternal workers\n"
@@ -365,6 +505,99 @@ def test_shared_profile_and_set_inputs_and_missing_external_policy(tmp_path):
     assert configured["ok"]
     assert configured["diff"]["counts"] == {"added": 0, "modified": 0, "removed": 0}
     assert not any(n["binding"]["externalMissing"] for n in configured["nodes"])
+
+
+def test_symbolic_profile_inputs_agree_across_aliases(tmp_path):
+    (tmp_path / "child.pfig").write_text("external input\n")
+    root = tmp_path / "root.pfig"
+    root.write_text('include "child.pfig" as left\ninclude "child.pfig" as right\n')
+    profile = tmp_path / "profile.pfig"
+    profile.write_text(
+        "import absent_profile_pkg as pkg\nfrom absent_profile_pkg import KEY, Factory\n"
+        "override left/input = {'value': [pkg.Factory(key=pkg.KEY)]}\n"
+        "override right/input = {'value': [Factory(key=KEY)]}\n"
+    )
+    vm = build_graph_view_model_for_uri(root, profiles=[str(profile)], compare_to=root)
+    assert vm["ok"], vm.get("error")
+    assert vm["diff"]["counts"] == {"added": 0, "modified": 0, "removed": 0}
+    assert {n["binding"]["valuePreview"] for n in vm["nodes"]} == {
+        "{'value': [absent_profile_pkg.Factory(key=absent_profile_pkg.KEY)]}"
+    }
+
+
+@pytest.mark.parametrize("recipe", ["dict()", "dict(a=1, b=2)", "list()"])
+def test_duplicate_profile_aliases_compare_builtin_recipes_without_evaluating(tmp_path, recipe):
+    from pfig import compile_pfig, parse_pfig_source
+
+    (tmp_path / "child.pfig").write_text("external input\n")
+    root = tmp_path / "root.pfig"
+    config = 'include "child.pfig" as left\ninclude "child.pfig" as right\n'
+    root.write_text(config)
+    profile = tmp_path / "profile.pfig"
+    profile.write_text(f"override left/input = [{recipe}]\noverride right/input = [{recipe}]\n")
+
+    vm = build_graph_view_model_for_uri(root, profiles=[str(profile)], compare_to=root)
+    assert vm["ok"], vm.get("error")
+    assert vm["diff"]["counts"] == {"added": 0, "modified": 0, "removed": 0}
+    assert {n["binding"]["valuePreview"] for n in vm["nodes"]} == {f"[{recipe}]"}
+    runtime, issues = compile_pfig(parse_pfig_source(config), str(root), profile_paths=[profile])
+    assert not issues
+    assert (
+        runtime["resolved_externals"]["left/input"] == runtime["resolved_externals"]["right/input"]
+    )
+
+    profile.write_text(f"override left/input = [{recipe}]\noverride right/input = [dict(a=True)]\n")
+    vm = build_graph_view_model_for_uri(root, profiles=[str(profile)], compare_to=root)
+    assert vm["ok"], vm.get("error")
+    _, issues = compile_pfig(parse_pfig_source(config), str(root), profile_paths=[profile])
+    assert [issue.code for issue in issues] == ["override_conflict"]
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        ("[len([1, 2])]", "[2]"),
+        (
+            "{ascii_lowercase: 0, 'abcdefghijklmnopqrstuvwxyz': 1}",
+            "{'abcdefghijklmnopqrstuvwxyz': 1}",
+        ),
+    ],
+)
+def test_symbolic_profiles_allow_aliases_that_can_evaluate_to_the_same_value(tmp_path, left, right):
+    from pfig import compile_pfig, parse_pfig_source
+
+    (tmp_path / "child.pfig").write_text("external input\n")
+    root = tmp_path / "root.pfig"
+    config = 'include "child.pfig" as left\ninclude "child.pfig" as right\n'
+    root.write_text(config)
+    profile = tmp_path / "profile.pfig"
+    profile.write_text(
+        f"from string import ascii_lowercase\noverride left/input = {left}\n"
+        f"override right/input = {right}\n"
+    )
+    runtime, issues = compile_pfig(parse_pfig_source(config), str(root), profile_paths=[profile])
+    assert not issues
+    assert (
+        runtime["resolved_externals"]["left/input"] == runtime["resolved_externals"]["right/input"]
+    )
+    for base in (None, root):
+        vm = build_graph_view_model_for_uri(root, profiles=[profile], compare_to=base)
+        assert vm["ok"], vm.get("error")
+        assert len({n["binding"]["valuePreview"] for n in vm["nodes"]}) == 1
+
+
+def test_symbolic_profiles_report_definite_conflicts_without_evaluating_other_aliases(tmp_path):
+    (tmp_path / "child.pfig").write_text("external input\n")
+    root = tmp_path / "root.pfig"
+    root.write_text("".join(f'include "child.pfig" as {alias}\n' for alias in "abc"))
+    profile = tmp_path / "profile.pfig"
+    profile.write_text(
+        "override a/input = [len([1, 2])]\noverride b/input = [2]\noverride c/input = [3]\n"
+    )
+    vm = build_graph_view_model_for_uri(root, profiles=[profile], compare_to=root)
+    assert not vm["ok"]
+    assert "Conflicting runtime assignments" in vm["error"]
+    assert "diff" not in vm
 
 
 def test_positional_deltas_do_not_mask_other_ir_fields():

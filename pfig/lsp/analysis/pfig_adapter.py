@@ -84,6 +84,7 @@ def _ensure_lsp_index(pfig_index: object, uri: str) -> DocumentIndex:
             imported_name=getattr(imp, "imported_name", None),
             range=r,
             module_range=mod_range,
+            bound_module=getattr(imp, "bound_module", None),
         )
 
     # includes

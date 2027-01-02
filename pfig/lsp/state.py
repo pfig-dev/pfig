@@ -35,6 +35,7 @@ class ImportBinding:
     imported_name: str | None  # None for bare ``import``
     range: Range
     module_range: Range | None = None  # Range of module path; use for module-level errors
+    bound_module: str | None = None  # local module when different from the declared path
 
 
 @dataclass

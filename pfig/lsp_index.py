@@ -62,6 +62,7 @@ class ImportBinding:
     imported_name: Optional[str]  # None for bare "import module"
     range: dict  # span of the imported name (for GTD on the name)
     module_range: dict  # span of the module path
+    bound_module: Optional[str] = None  # local module when different from the declared path
 
 
 @dataclass
@@ -260,7 +261,7 @@ def index_from_ast(
                 index.externals.append(name)
 
         elif isinstance(stmt, ImportStmt):
-            local_name = stmt.alias or stmt.module.split(".")[0]
+            local_name = stmt.alias or stmt.bound_module
             module_pos = stmt.module_position or stmt.position
             module_range = _make_range(module_pos, len(stmt.module), source)
             if stmt.alias and stmt.alias_position:
@@ -273,6 +274,7 @@ def index_from_ast(
                 imported_name=None,
                 range=name_range,
                 module_range=module_range,
+                bound_module=stmt.bound_module if stmt.bound_module != stmt.module else None,
             )
 
         elif isinstance(stmt, FromImportStmt):

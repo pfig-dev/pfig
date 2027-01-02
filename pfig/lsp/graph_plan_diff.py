@@ -6,6 +6,7 @@ before scoping, then project changes onto the graph's inputs and authored files.
 
 from __future__ import annotations
 
+import builtins
 import inspect
 import json
 from collections import defaultdict
@@ -22,7 +23,13 @@ from pfig.diff import (
     compiled_diff_bindings,
     match_bindings,
 )
-from pfig.execution import FreshProviderCall, ProviderMethodRef, ProviderRef, ProviderSpec
+from pfig.execution import (
+    FreshProviderCall,
+    ProviderMethodRef,
+    ProviderRef,
+    ProviderSpec,
+    PythonSymbol,
+)
 from pfig.lsp.analysis.resolver import _uri_to_path
 from pfig.lsp.graph_view_model import (
     FRESH_BASE_PORT,
@@ -50,7 +57,7 @@ def _parts(value: Any) -> dict[Step, Any] | None:
     if isinstance(value, (list, tuple)):
         return {("item", i): v for i, v in enumerate(value)}
     if isinstance(value, dict):
-        # Compiled dict keys are literals. Include the type in the key's spelling.
+        # Use repr to distinguish string keys from equally spelled non-string keys.
         return {("key", repr(k)): v for k, v in value.items()}
     if isinstance(value, BinaryOpExpr):
         return {
@@ -63,11 +70,27 @@ def _parts(value: Any) -> dict[Step, Any] | None:
     return None
 
 
+def _same_builtin_symbol(before: Any, after: Any) -> bool:
+    if isinstance(after, PythonSymbol):
+        before, after = after, before
+    if not isinstance(before, PythonSymbol):
+        return False
+    module, _, name = before.qualified_name.rpartition(".")
+    namespace = vars(builtins)
+    return module == "builtins" and name in namespace and namespace[name] is after
+
+
 def _same_callable(before: Any, after: Any) -> bool:
     # Attribute lookup can produce a new bound method for the same function and receiver.
-    return before is after or (
+    if before is after or _same_builtin_symbol(before, after):
+        return True
+    return (
         type(before) is type(after)
-        and (inspect.ismethod(before) or inspect.isbuiltin(before))
+        and (
+            isinstance(before, PythonSymbol)
+            or inspect.ismethod(before)
+            or inspect.isbuiltin(before)
+        )
         and before == after
     )
 
@@ -104,6 +127,8 @@ def _leaf_changes(
                 return
         elif before == after:
             return
+    elif _same_builtin_symbol(before, after):
+        return
     yield path, before, after
 
 
@@ -152,7 +177,9 @@ def _rejected_kwargs(before: Any, after: Any) -> set[str]:
     """Report old-only kwargs that the replacement's signature rules out."""
     if not isinstance(before, ProviderSpec) or not isinstance(after, ProviderSpec):
         return set()
-    if _same_callable(before.callable_obj, after.callable_obj):
+    if isinstance(after.callable_obj, PythonSymbol) or _same_callable(
+        before.callable_obj, after.callable_obj
+    ):
         return set()
     omitted = before.kwargs.keys() - after.kwargs.keys()
     if not omitted:

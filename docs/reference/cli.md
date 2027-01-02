@@ -24,6 +24,20 @@ The browser graph viewer is included in the standard `pfig` install. Open it for
 pfig view config.pfig
 ```
 
+The graph is built from `.pfig` files without importing their Python dependencies
+or running providers. For example, you can open `examples/mnist_mlp/main.pfig`
+without PyTorch or torchvision. Includes, overrides, references, and source
+locations are resolved, but imported symbols are shown by their qualified names
+rather than resolved Python objects. A successful graph does not mean the config
+will run: use [`pfig validate`](#validate) with the project's dependencies installed
+to check imports and Python signatures.
+
+An amber warning icon beside a provider means its declared module was not
+found on the viewer's Python path. Hover or focus the icon to see the module
+name. The lookup does not import modules or run custom import hooks; when it
+can't tell, it leaves the card unmarked. No icon does not guarantee that an
+import or callable will work, and warnings do not affect graph comparisons.
+
 Show every binding instead of only bindings reachable from `__entrypoint__`:
 
 ```bash
@@ -129,11 +143,14 @@ Solo before saving.
 
 ### Options
 
-`pfig view` accepts the same graph-relevant inputs as validation and execution,
-including `--profile`, `--set`, `--strict`, and
-`--allow-missing-externals`. `--strict` treats warnings as errors;
-`--allow-missing-externals` allows inspecting incomplete configs. Both flags also
-work with `diff-view` and `validate`, but not `run`.
+`pfig view` and `pfig diff-view` accept `--profile` and `--set`. Profile
+expressions that depend on Python are shown without evaluating them. If aliases
+supply the same external, the viewer reports only conflicts it can prove and
+shows one shared preview. Use `pfig validate` to check the evaluated inputs.
+Unsupplied externals appear as placeholders; pass `--allow-missing-externals` to compare
+plans that have unsupplied externals. `--strict` is accepted for compatibility
+but does not enable Python signature checks in the viewer; use
+`pfig validate --strict` for that.
 
 | Option | Description |
 |--------|-------------|
@@ -146,22 +163,26 @@ work with `diff-view` and `validate`, but not `run`.
 
 ## diff-view
 
-Compare two compiled plans in the graph viewer:
+Compare two structural plans in the graph viewer, without importing either
+configuration's Python dependencies:
 
 ```bash
 pfig diff-view base.pfig proposed.pfig
 ```
 
 The viewer matches binding identities the same way as [`pfig diff`](#diff).
+Import aliases are normalized to qualified names, but the viewer cannot tell
+whether two different qualified names refer to the same Python object (for
+example, through a re-export).
 Use `--align-namespace base=/` when a namespace move also changed the authored
 identities, or `--no-align-namespace` to compare exact paths.
 
 The proposed graph shows added and modified bindings and changed fields.
 Collapsed cards show only changed argument rows. Expand a card to see every
 argument, including unchanged ones. Old-only arguments appear beneath a
-divider. If the replacement callable's signature rules out an old keyword
-argument, it appears under **Not accepted by** the new callable. Otherwise it
-appears under **Removed arguments**.
+divider. An argument omitted by the proposed plan is listed under **Removed
+arguments** unless a known signature rules it out. The viewer does not infer that
+an imported callable rejects an argument just because the proposed plan omits it.
 Removed bindings and old wires start hidden. Use **Show removed**, the
 removal count menu, or a crossed-out reference to explore old wiring.
 The **Scope** control counts changes reachable in either plan; a binding
@@ -171,7 +192,8 @@ plan has no usable entrypoint, the viewer shows all bindings.
 Each plan resolves includes from its own configuration. Both receive the
 same explicit `--profile` and `--set` inputs; profile paths resolve from
 the launch directory. Neither plan inherits inputs from the other.
-Refresh recompiles both plans without running providers or the entrypoint.
+Refresh rebuilds both structural plans. If either has a structural error,
+the viewer reports which plan failed instead of showing spurious removals.
 
 Like `pfig diff`, this command takes the base first and the proposed configuration second.
 It accepts the same server, scope, and runtime options as [`pfig view`](#view)

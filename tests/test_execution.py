@@ -68,6 +68,21 @@ config = {"batch_size": 64, "lr": 0.001}
 class TestImportsAndCalls:
     """Test import processing and function calls."""
 
+    @pytest.mark.parametrize(
+        ("statement", "callee"),
+        [
+            ("import email.message", "email.message.EmailMessage"),
+            ("import email.message as email", "email.EmailMessage"),
+        ],
+    )
+    def test_dotted_import_binds_root_unless_aliased(self, statement, callee):
+        from email.message import EmailMessage
+
+        ast = parse_pfig_source(f"{statement}\nmessage = {callee}()\nklass = {callee}\n")
+        message = get_materialized_bindings(ast, entrypoint="message")["message"]
+        assert isinstance(message, EmailMessage)
+        assert get_materialized_bindings(ast, entrypoint="klass")["klass"] is EmailMessage
+
     def test_simple_import_and_call(self):
         """Test import and provider reference."""
         source = """
