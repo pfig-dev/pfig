@@ -312,8 +312,15 @@ def missing_external_issues(
     return issues
 
 
-def get_dependencies(value: Any, compiled: Dict[str, Any] | None = None) -> List[str]:
-    """Extract lexical edges, or effective evaluation edges when compiled is given."""
+def get_dependencies(
+    value: Any, compiled: Dict[str, Any] | None = None, *, expand_fresh: bool = True
+) -> List[str]:
+    """Extract lexical edges, or effective evaluation edges when compiled is given.
+
+    With ``expand_fresh=False``, keep lexical edges but check fresh targets against
+    the supplied bindings. The caller can then inspect each binding once instead
+    of traversing a recipe's inputs again for every use of that recipe.
+    """
     deps = []
 
     def visit(v):
@@ -326,11 +333,13 @@ def get_dependencies(value: Any, compiled: Dict[str, Any] | None = None) -> List
             deps.append(v.name)
         elif isinstance(v, FreshProviderCall):
             if compiled is not None:
-                visit(resolve_fresh_recipe(v, compiled))
-            else:
-                deps.append(v.provider_name)
-                for arg_val in v.overlay_kwargs.values():
-                    visit(arg_val)
+                recipe = resolve_fresh_recipe(v, compiled)
+                if expand_fresh:
+                    visit(recipe)
+                    return
+            deps.append(v.provider_name)
+            for arg_val in v.overlay_kwargs.values():
+                visit(arg_val)
         elif isinstance(v, ProviderSpec):
             for arg in v.args:
                 visit(arg)
@@ -2843,7 +2852,7 @@ def compile_pfig_structure(
         bindings = {**compiled["providers"], **compiled["values"]}
         for name, value in bindings.items():
             try:
-                get_dependencies(value, compiled)
+                get_dependencies(value, compiled, expand_fresh=False)
             except ExecutionError as exc:
                 issues.append(
                     ValidationIssue(

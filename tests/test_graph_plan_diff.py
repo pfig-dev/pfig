@@ -408,6 +408,30 @@ def test_structural_errors_are_visible_and_block_comparisons(tmp_path, invalid, 
         assert "diff" not in vm
 
 
+def test_structural_validation_does_not_expand_unreachable_fresh_recipes(tmp_path, monkeypatch):
+    from pfig import execution
+
+    config = tmp_path / "config.pfig"
+    depth = 12
+    config.write_text(
+        "p0 = dict()\n"
+        + "".join(f"p{i} = dict(a=@p{i - 1}(), b=@p{i - 1}())\n" for i in range(1, depth + 1))
+        + "__entrypoint__ = dict()\n"
+    )
+    resolve = execution.resolve_fresh_recipe
+    calls = []
+
+    def track_resolution(call, compiled):
+        calls.append(call.provider_name)
+        return resolve(call, compiled)
+
+    monkeypatch.setattr(execution, "resolve_fresh_recipe", track_resolution)
+    vm = build_graph_view_model_for_uri(config, mode="reachable")
+    assert vm["ok"], vm.get("error")
+    assert [node["id"] for node in vm["nodes"]] == ["__entrypoint__"]
+    assert sorted(calls) == sorted(f"p{i}" for i in range(depth) for _ in range(2))
+
+
 def test_shared_profile_and_set_inputs_and_missing_external_policy(tmp_path):
     base, proposed = tmp_path / "base.pfig", tmp_path / "proposed.pfig"
     config = "external device\nexternal workers\n"
