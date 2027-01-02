@@ -11,6 +11,7 @@ import builtins
 import inspect
 from dataclasses import dataclass, field, replace
 from difflib import get_close_matches
+from itertools import combinations
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
@@ -546,14 +547,24 @@ class RuntimeAssignment:
     source: str
 
 
-def _runtime_values_equal(left: Any, right: Any, *, structural: bool = False) -> bool:
-    """Compare typed literals, and optionally unevaluated inspection recipes.
+def _runtime_values_equal(left: Any, right: Any) -> bool:
+    return not _runtime_values_conflict(left, right)
+
+
+def _runtime_values_conflict(left: Any, right: Any, *, structural: bool = False) -> bool:
+    """Report a definite difference without invoking user-defined equality.
 
     Builtin containers compare structurally, including cycles. Opaque runtime
-    objects (including container subclasses) compare only by identity.
+    objects compare only by identity. Unevaluated graph recipes have unknown
+    results; other parts of the values can still prove they differ.
     """
-    # PythonSymbol is a frozen spelling used by inspection-only profile inputs.
-    scalar_types = (type(None), str, int, float, bool, bytes, PythonSymbol)
+    scalar_types = (type(None), str, int, float, bool, bytes)
+    deferred_types = (PythonSymbol, ProviderSpec, BinaryOpExpr, UnaryOpExpr)
+
+    def deferred_key(value):
+        return type(value) in deferred_types or (
+            type(value) is tuple and any(deferred_key(item) for item in value)
+        )
 
     def key(value):
         # Dictionary keys cannot contain cyclic builtin containers. Preserve key
@@ -570,56 +581,39 @@ def _runtime_values_equal(left: Any, right: Any, *, structural: bool = False) ->
         left, right = pending.pop()
         if left is right:
             continue
+        if structural and (type(left) in deferred_types or type(right) in deferred_types):
+            continue
         if type(left) is not type(right):
-            return False
+            return True
         if type(left) in scalar_types:
             if left != right:
-                return False
+                return True
             continue
         pair = (id(left), id(right))
         if pair in seen:
             continue
         seen.add(pair)
-        if structural:
-            # Compare recipe contents, not compiler metadata such as source positions.
-            if type(left) is ProviderSpec:
-                pending.extend(
-                    (
-                        (left.callable_obj, right.callable_obj),
-                        (left.args, right.args),
-                        (left.kwargs, right.kwargs),
-                    )
-                )
-                continue
-            if type(left) is LiteralValue:
-                pending.append((left.value, right.value))
-                continue
-            if type(left) is BinaryOpExpr:
-                pending.extend(
-                    (
-                        (left.operator, right.operator),
-                        (left.left, right.left),
-                        (left.right, right.right),
-                    )
-                )
-                continue
-            if type(left) is UnaryOpExpr:
-                pending.extend(((left.operator, right.operator), (left.operand, right.operand)))
-                continue
         if type(left) not in (list, tuple, dict):
-            return False
+            return True
+        if (
+            type(left) is dict
+            and structural
+            and (any(deferred_key(k) for k in left) or any(deferred_key(k) for k in right))
+        ):
+            # Resolving keys can change even the dictionary's size through collisions.
+            continue
         if len(left) != len(right):
-            return False
+            return True
         if type(left) is dict:
             right_values = {key(k): v for k, v in right.items()}
             for k, value in left.items():
                 typed_key = key(k)
                 if typed_key not in right_values:
-                    return False
+                    return True
                 pending.append((value, right_values[typed_key]))
         else:
             pending.extend(zip(left, right))
-    return True
+    return False
 
 
 def _validate_runtime_targets(
@@ -714,9 +708,15 @@ def resolve_runtime_layers(
             else:
                 unknown_paths[path] = assignment
         for origin, assignments in grouped.items():
+            # A deferred value may mask a conflict between two other aliases, so
+            # the inspection path cannot compare only against the first assignment.
+            pairs = (
+                combinations(assignments, 2)
+                if structural
+                else ((assignments[0], a) for a in assignments[1:])
+            )
             if any(
-                not _runtime_values_equal(assignments[0].value, a.value, structural=structural)
-                for a in assignments[1:]
+                _runtime_values_conflict(a.value, b.value, structural=structural) for a, b in pairs
             ):
                 issues.append(
                     ValidationIssue(

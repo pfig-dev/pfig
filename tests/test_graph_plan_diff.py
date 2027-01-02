@@ -500,6 +500,53 @@ def test_duplicate_profile_aliases_compare_builtin_recipes_without_evaluating(tm
 
     profile.write_text(f"override left/input = [{recipe}]\noverride right/input = [dict(a=True)]\n")
     vm = build_graph_view_model_for_uri(root, profiles=[str(profile)], compare_to=root)
+    assert vm["ok"], vm.get("error")
+    _, issues = compile_pfig(parse_pfig_source(config), str(root), profile_paths=[profile])
+    assert [issue.code for issue in issues] == ["override_conflict"]
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        ("[len([1, 2])]", "[2]"),
+        (
+            "{ascii_lowercase: 0, 'abcdefghijklmnopqrstuvwxyz': 1}",
+            "{'abcdefghijklmnopqrstuvwxyz': 1}",
+        ),
+    ],
+)
+def test_symbolic_profiles_allow_aliases_that_can_evaluate_to_the_same_value(tmp_path, left, right):
+    from pfig import compile_pfig, parse_pfig_source
+
+    (tmp_path / "child.pfig").write_text("external input\n")
+    root = tmp_path / "root.pfig"
+    config = 'include "child.pfig" as left\ninclude "child.pfig" as right\n'
+    root.write_text(config)
+    profile = tmp_path / "profile.pfig"
+    profile.write_text(
+        f"from string import ascii_lowercase\noverride left/input = {left}\n"
+        f"override right/input = {right}\n"
+    )
+    runtime, issues = compile_pfig(parse_pfig_source(config), str(root), profile_paths=[profile])
+    assert not issues
+    assert (
+        runtime["resolved_externals"]["left/input"] == runtime["resolved_externals"]["right/input"]
+    )
+    for base in (None, root):
+        vm = build_graph_view_model_for_uri(root, profiles=[profile], compare_to=base)
+        assert vm["ok"], vm.get("error")
+        assert len({n["binding"]["valuePreview"] for n in vm["nodes"]}) == 1
+
+
+def test_symbolic_profiles_report_definite_conflicts_without_evaluating_other_aliases(tmp_path):
+    (tmp_path / "child.pfig").write_text("external input\n")
+    root = tmp_path / "root.pfig"
+    root.write_text("".join(f'include "child.pfig" as {alias}\n' for alias in "abc"))
+    profile = tmp_path / "profile.pfig"
+    profile.write_text(
+        "override a/input = [len([1, 2])]\noverride b/input = [2]\noverride c/input = [3]\n"
+    )
+    vm = build_graph_view_model_for_uri(root, profiles=[profile], compare_to=root)
     assert not vm["ok"]
     assert "Conflicting runtime assignments" in vm["error"]
     assert "diff" not in vm

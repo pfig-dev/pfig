@@ -144,8 +144,10 @@ Solo before saving.
 ### Options
 
 `pfig view` and `pfig diff-view` accept `--profile` and `--set`. Profile
-expressions that depend on Python are shown without evaluating them. Unsupplied
-externals appear as placeholders; pass `--allow-missing-externals` to compare
+expressions that depend on Python are shown without evaluating them. If aliases
+supply the same external, the viewer reports only conflicts it can prove and
+shows one shared preview. Use `pfig validate` to check the evaluated inputs.
+Unsupplied externals appear as placeholders; pass `--allow-missing-externals` to compare
 plans that have unsupplied externals. `--strict` is accepted for compatibility
 but does not enable Python signature checks in the viewer; use
 `pfig validate --strict` for that.
