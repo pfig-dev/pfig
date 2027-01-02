@@ -6,6 +6,7 @@ before scoping, then project changes onto the graph's inputs and authored files.
 
 from __future__ import annotations
 
+import builtins
 import inspect
 import json
 from collections import defaultdict
@@ -69,9 +70,21 @@ def _parts(value: Any) -> dict[Step, Any] | None:
     return None
 
 
+def _same_builtin_symbol(before: Any, after: Any) -> bool:
+    if isinstance(after, PythonSymbol):
+        before, after = after, before
+    if not isinstance(before, PythonSymbol):
+        return False
+    module, _, name = before.qualified_name.rpartition(".")
+    namespace = vars(builtins)
+    return module == "builtins" and name in namespace and namespace[name] is after
+
+
 def _same_callable(before: Any, after: Any) -> bool:
     # Attribute lookup can produce a new bound method for the same function and receiver.
-    return before is after or (
+    if before is after or _same_builtin_symbol(before, after):
+        return True
+    return (
         type(before) is type(after)
         and (
             isinstance(before, PythonSymbol)
@@ -114,6 +127,8 @@ def _leaf_changes(
                 return
         elif before == after:
             return
+    elif _same_builtin_symbol(before, after):
+        return
     yield path, before, after
 
 

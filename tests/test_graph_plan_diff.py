@@ -361,6 +361,29 @@ def test_compare_normalizes_unaliased_dotted_imports(tmp_path):
     assert dtype["inlinePreview"] == "absent_graph_pkg.models.FP16"
 
 
+@pytest.mark.parametrize(
+    ("statement", "name"),
+    [("from builtins import dict as D", "D"), ("import builtins as b", "b.dict")],
+)
+def test_compare_normalizes_explicit_builtin_imports(tmp_path, statement, name):
+    base = tmp_path / "base.pfig"
+    proposed = tmp_path / "proposed.pfig"
+    base.write_text("x = dict(factory=dict)\n")
+    proposed.write_text(f"{statement}\nx = {name}(factory={name})\n")
+    for before, after in ((base, proposed), (proposed, base)):
+        vm = build_graph_view_model_for_uri(after, compare_to=before)
+        assert vm["ok"], vm.get("error")
+        assert vm["diff"]["counts"] == {"added": 0, "modified": 0, "removed": 0}
+
+    proposed.write_text("from unavailable_graph_module import dict\nx = dict(factory=dict)\n")
+    vm = build_graph_view_model_for_uri(proposed, compare_to=base)
+    assert vm["diff"]["counts"] == {"added": 0, "modified": 1, "removed": 0}
+    assert [field["path"][0] for field in vm["diff"]["nodesById"]["x"]["fields"]] == [
+        ("callable", ""),
+        ("kwarg", "factory"),
+    ]
+
+
 def test_compare_matches_symbolic_aliases_without_losing_wiring(tmp_path):
     base = tmp_path / "base.pfig"
     proposed = tmp_path / "proposed.pfig"
