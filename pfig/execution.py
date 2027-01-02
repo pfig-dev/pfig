@@ -1766,6 +1766,15 @@ class ASTCompiler:
                 # If key is a LiteralValue, use its value
                 if isinstance(compiled_key, LiteralValue):
                     key = compiled_key.value
+                elif isinstance(compiled_key, PythonSymbol):
+                    # Normalize explicit builtin keys before building the dict so
+                    # their values and graph ports match the bare builtin spelling.
+                    module, _, name = compiled_key.qualified_name.rpartition(".")
+                    key = (
+                        vars(builtins).get(name, compiled_key)
+                        if module == "builtins"
+                        else compiled_key
+                    )
                 else:
                     key = compiled_key
                 result[key] = self.compile_expr(v)

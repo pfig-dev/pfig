@@ -57,7 +57,7 @@ def _parts(value: Any) -> dict[Step, Any] | None:
     if isinstance(value, (list, tuple)):
         return {("item", i): v for i, v in enumerate(value)}
     if isinstance(value, dict):
-        # Compiled dict keys are literals. Include the type in the key's spelling.
+        # Use repr to distinguish string keys from equally spelled non-string keys.
         return {("key", repr(k)): v for k, v in value.items()}
     if isinstance(value, BinaryOpExpr):
         return {
